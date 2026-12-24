@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   CalendarClock,
   CalendarDays,
   ChevronLeft,
@@ -9,6 +10,7 @@ import {
   Package,
   QrCode,
   ShoppingBag,
+  Sparkles,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -53,6 +55,43 @@ const MONTHS = [
   'December',
 ];
 
+function useCountUp(target: number, durationMs = 620): number {
+  const [display, setDisplay] = useState(target);
+
+  useEffect(() => {
+    let rafId = 0;
+    const startVal = display;
+    const delta = target - startVal;
+    if (delta === 0) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      setDisplay(target);
+      return;
+    }
+
+    const startTime = performance.now();
+    const tick = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDisplay(Math.round(startVal + delta * eased));
+      if (t < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, durationMs]);
+
+  return display;
+}
+
+type TenderHoverKey = 'ALL' | 'CASH' | 'UPI' | 'CARD';
+
 export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
   state,
   onRestoreState,
@@ -62,6 +101,8 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
 
   const [showBackupsPanel, setShowBackupsPanel] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [hoveredTender, setHoveredTender] = useState<TenderHoverKey>('ALL');
+  const [hoveredBarIndex, setHoveredBarIndex] = useState<number | null>(null);
   const [filter, setFilter] = useState<CollectionCalendarFilter>({
     mode: 'SINGLE_DATE',
     singleDate: todayKey,
@@ -87,8 +128,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
   const totalRev = collections.totalRevenuePaise;
   const cashPct = totalRev > 0 ? Math.round((collections.cashPaise / totalRev) * 100) : 0;
   const upiPct = totalRev > 0 ? Math.round((collections.upiPaise / totalRev) * 100) : 0;
-  const cardPct =
-    totalRev > 0 ? Math.max(0, 100 - cashPct - upiPct) : 0;
+  const cardPct = totalRev > 0 ? Math.max(0, 100 - cashPct - upiPct) : 0;
   const avgBillPaise =
     collections.billsCount > 0 ? Math.round(totalRev / collections.billsCount) : 0;
   const topProductRevenue = collections.productsBought.reduce(
@@ -99,6 +139,66 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
     (sum, item) => sum + item.qtyBought,
     0,
   );
+
+  // Smoothly animated count-up figures
+  const animTotalPaise = useCountUp(totalRev);
+  const animCashPaise = useCountUp(collections.cashPaise);
+  const animUpiPaise = useCountUp(collections.upiPaise);
+  const animCardPaise = useCountUp(collections.cardPaise);
+  const animAvgPaise = useCountUp(avgBillPaise);
+  const animGstPaise = useCountUp(collections.gstCollectedPaise);
+
+  // SVG Donut geometry
+  const donutRadius = 60;
+  const donutCircumference = 2 * Math.PI * donutRadius;
+  const cashArc = (cashPct / 100) * donutCircumference;
+  const upiArc = (upiPct / 100) * donutCircumference;
+  const cardArc = (cardPct / 100) * donutCircumference;
+
+  // Trend chart data: 10-year view shows yearly columns; otherwise shows last 7 active/recent days
+  const trendBars = useMemo(() => {
+    if (filter.mode === 'TEN_YEARS') {
+      return [...collections.yearlyBreakdown]
+        .sort((a, b) => a.year - b.year)
+        .map((yr) => ({
+          label: String(yr.year),
+          valuePaise: yr.revenuePaise,
+          count: yr.billsCount,
+          yearFilter: yr.year,
+        }));
+    }
+    const byDate = new Map<string, { revenuePaise: number; count: number }>();
+    for (const inv of state.invoices) {
+      if (inv.tenantId !== state.activeTenantId) continue;
+      if (inv.status === 'RETURNED') continue;
+      const dKey = toLocalDateKey(new Date(inv.createdAt));
+      const cur = byDate.get(dKey) ?? { revenuePaise: 0, count: 0 };
+      cur.revenuePaise += inv.grandTotalPaise;
+      cur.count += 1;
+      byDate.set(dKey, cur);
+    }
+    const bars: Array<{
+      label: string;
+      valuePaise: number;
+      count: number;
+      dateFilter: string;
+    }> = [];
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const d = new Date();
+      d.setDate(d.getDate() - offset);
+      const key = toLocalDateKey(d);
+      const entry = byDate.get(key) ?? { revenuePaise: 0, count: 0 };
+      bars.push({
+        label: d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
+        valuePaise: entry.revenuePaise,
+        count: entry.count,
+        dateFilter: key,
+      });
+    }
+    return bars;
+  }, [collections.yearlyBreakdown, filter.mode, state.activeTenantId, state.invoices]);
+
+  const maxBarPaise = trendBars.reduce((m, b) => Math.max(m, b.valuePaise), 0);
 
   const activeDateSet = useMemo(() => new Set(collections.activeDates), [collections.activeDates]);
 
@@ -130,6 +230,45 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           ? `Today (${filter.singleDate})`
           : filter.singleDate;
 
+  const isPresetActive = (preset: 'TODAY' | 'WEEK' | 'MONTH' | 'TEN_YEARS') => {
+    if (preset === 'TODAY') return filter.mode === 'SINGLE_DATE' && filter.singleDate === todayKey;
+    if (preset === 'TEN_YEARS') return filter.mode === 'TEN_YEARS';
+    if (preset === 'WEEK') {
+      const d7 = new Date();
+      d7.setDate(d7.getDate() - 6);
+      return filter.mode === 'DATE_RANGE' && filter.fromDate === toLocalDateKey(d7) && filter.toDate === todayKey;
+    }
+    const now = new Date();
+    const firstMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+    return filter.mode === 'DATE_RANGE' && filter.fromDate === firstMonth && filter.toDate === todayKey;
+  };
+
+  const applyQuickPreset = (preset: 'TODAY' | 'WEEK' | 'MONTH' | 'TEN_YEARS') => {
+    if (preset === 'TODAY') {
+      setFilter({ mode: 'SINGLE_DATE', singleDate: todayKey, fromDate: todayKey, toDate: todayKey });
+    } else if (preset === 'WEEK') {
+      const d7 = new Date();
+      d7.setDate(d7.getDate() - 6);
+      setFilter((prev) => ({
+        ...prev,
+        mode: 'DATE_RANGE',
+        fromDate: toLocalDateKey(d7),
+        toDate: todayKey,
+      }));
+    } else if (preset === 'MONTH') {
+      const now = new Date();
+      const firstMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+      setFilter((prev) => ({
+        ...prev,
+        mode: 'DATE_RANGE',
+        fromDate: firstMonth,
+        toDate: todayKey,
+      }));
+    } else {
+      setFilter((prev) => ({ ...prev, mode: 'TEN_YEARS' }));
+    }
+  };
+
   const switchCalendarMode = (mode: CollectionCalendarMode) => {
     setFilter((prev) => ({ ...prev, mode }));
   };
@@ -142,33 +281,50 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
     setViewYear(next.getFullYear());
   };
 
+  const centerReadout =
+    hoveredTender === 'CASH'
+      ? { label: 'Cash Share', value: formatINR(collections.cashPaise), sub: `${cashPct}% · ${collections.cashCount} bills`, color: '#157f5c' }
+      : hoveredTender === 'UPI'
+        ? { label: 'UPI / QR Share', value: formatINR(collections.upiPaise), sub: `${upiPct}% · ${collections.upiCount} bills`, color: '#C2440F' }
+        : hoveredTender === 'CARD'
+          ? { label: 'Card Share', value: formatINR(collections.cardPaise), sub: `${cardPct}% · ${collections.cardCount} bills`, color: '#0A1428' }
+          : { label: 'Total Collected', value: formatINR(animTotalPaise), sub: `${collections.billsCount} bill(s)`, color: '#0A1428' };
+
   return (
     <div className="space-y-6">
-      {/* Executive Overview Banner — Subtle Warm Gradient & Crisp Accent */}
-      <section className="relative overflow-hidden nex-panel bg-gradient-to-r from-[#FFFCF8] via-white to-[#FFF4E8] border-l-4 border-l-[#C2440F] p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between animate-kpi-rise">
+      {/* Flagship Executive Header Banner */}
+      <section className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF1E4] border-l-4 border-l-[#C2440F] p-6 sm:p-7 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between animate-kpi-rise">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full bg-[#C2440F]/[0.06] blur-2xl"
+          className="pointer-events-none absolute -right-20 -top-24 h-64 w-64 rounded-full bg-[#C2440F]/[0.09] blur-3xl animate-ambient-drift"
         />
-        <div className="relative">
-          <div className="inline-flex items-center gap-2">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#157f5c] animate-pulse" />
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/3 -bottom-24 h-52 w-52 rounded-full bg-[#0A1428]/[0.04] blur-3xl animate-ambient-drift"
+        />
+
+        <div className="relative space-y-1.5">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#F2CDB3] bg-white/90 px-3 py-1 shadow-2xs">
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#157f5c] opacity-65" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#157f5c]" />
+            </span>
+            <p className="text-[10.5px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
               {tenant.name} · {branch?.name}
             </p>
           </div>
-          <h2 className="mt-1 font-serif-editorial text-2xl sm:text-[28px] font-normal tracking-tight text-[#0A1428]">
-            Store Dashboard &amp; Collections
+          <h2 className="font-serif-editorial text-3xl sm:text-[34px] leading-tight font-normal tracking-tight text-[#0A1428]">
+            Store Dashboard &amp; <span className="italic text-[#C2440F]">Collections</span>
           </h2>
-          <p className="mt-1 text-xs text-[#47526B]">
-            Inspect Cash, UPI, and Card revenue across any date, custom range, or 10-year window, plus products bought.
+          <p className="max-w-xl text-xs sm:text-[13px] text-[#47526B] leading-relaxed">
+            Real-time Cash, UPI, and Card intelligence across any date, custom range, or 10-year archive — paired with live product velocity.
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setShowBackupsPanel((v) => !v)}
-          className="relative inline-flex items-center gap-2 rounded-xl border border-[#F2CDB3] bg-white px-4 py-2.5 text-xs font-semibold text-[#C2440F] shadow-2xs hover:bg-[#C2440F] hover:text-white hover:shadow-md transition-all duration-200 shrink-0 cursor-pointer"
+          className="relative inline-flex items-center gap-2 rounded-xl border border-[#F2CDB3] bg-white/95 px-4 py-2.5 text-xs font-semibold text-[#C2440F] shadow-sm hover:bg-[#C2440F] hover:text-white hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200 shrink-0 cursor-pointer"
         >
           <CalendarClock className="h-4 w-4" />
           {showBackupsPanel ? 'Close Backups Vault' : 'Backups (Normal & Daily)'}
@@ -176,345 +332,348 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
       </section>
 
       {showBackupsPanel && (
-        <BackupVaultPanel
-          state={state}
-          onRestoreState={(next) => {
-            if (onRestoreState) onRestoreState(next);
-          }}
-        />
+        <div className="animate-kpi-rise">
+          <BackupVaultPanel
+            state={state}
+            onRestoreState={(next) => {
+              if (onRestoreState) onRestoreState(next);
+            }}
+          />
+        </div>
       )}
 
-      {/* Collections Section + Interactive Calendar Popup */}
-      <section className="nex-panel bg-white p-6 space-y-5 animate-card-enter">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#EBE3D8] pb-4">
+      {/* Collections & Interactive Analytics Suite */}
+      <section className="nex-panel bg-white p-6 space-y-6 animate-kpi-rise stagger-1">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-[#EBE3D8] pb-4">
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#C2440F]">
-              Tender-Wise Revenue
+            <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+              <Sparkles className="h-3 w-3" />
+              Tender-Wise Revenue Intelligence
             </p>
-            <h3 className="mt-0.5 font-serif-editorial text-xl font-normal text-[#0A1428]">
+            <h3 className="mt-0.5 font-serif-editorial text-2xl font-normal text-[#0A1428]">
               Collections · {activePeriodLabel}
             </h3>
             <p className="mt-0.5 text-xs text-[#47526B]">
-              {collections.billsCount} bill(s) · GST Included: {formatINR(collections.gstCollectedPaise)}
+              <strong className="font-mono-num text-[#0A1428]">{collections.billsCount}</strong>{' '}
+              completed bill(s) · GST Included:{' '}
+              <strong className="font-mono-num text-[#0A1428]">{formatINR(animGstPaise)}</strong>
             </p>
           </div>
 
-          {/* Calendar Popup Trigger */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setCalendarOpen((v) => !v)}
-              aria-expanded={calendarOpen}
-              className="btn-burnt inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer"
-            >
-              <CalendarDays className="h-4 w-4" />
-              <span>Calendar: {activePeriodLabel}</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Quick Range Segmented Control */}
+            <div className="inline-flex items-center rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-1 text-[11px] font-semibold">
+              {[
+                { id: 'TODAY' as const, label: 'Today' },
+                { id: 'WEEK' as const, label: '7D' },
+                { id: 'MONTH' as const, label: 'Month' },
+                { id: 'TEN_YEARS' as const, label: '10Y' },
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyQuickPreset(p.id)}
+                  className={`rounded-lg px-2.5 py-1.5 transition-all duration-200 cursor-pointer ${
+                    isPresetActive(p.id)
+                      ? 'bg-white text-[#C2440F] shadow-sm font-bold'
+                      : 'text-[#47526B] hover:text-[#0A1428]'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
 
-            {calendarOpen && (
-              <div className="absolute right-0 top-full z-40 mt-2 w-[330px] sm:w-[370px] rounded-2xl border border-[#EBE3D8] bg-white p-4 shadow-2xl space-y-4 animate-card-enter">
-                <div className="flex items-center justify-between border-b border-[#EBE3D8] pb-2.5">
-                  <span className="text-xs font-bold text-[#0A1428]">
-                    Revenue Date &amp; Range Picker
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setCalendarOpen(false)}
-                    aria-label="Close calendar"
-                    className="rounded-lg p-1 text-[#47526B] hover:text-[#C2440F] cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
+            {/* Calendar Popup Trigger */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setCalendarOpen((v) => !v)}
+                aria-expanded={calendarOpen}
+                className="btn-burnt inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer"
+              >
+                <CalendarDays className="h-4 w-4" />
+                <span>Calendar: {activePeriodLabel}</span>
+              </button>
 
-                {/* Mode Selector Tabs */}
-                <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-1 text-[11px] font-semibold">
-                  {[
-                    { id: 'SINGLE_DATE' as const, label: 'Date' },
-                    { id: 'DATE_RANGE' as const, label: 'From → To' },
-                    { id: 'TEN_YEARS' as const, label: '10 Years' },
-                  ].map((m) => (
+              {calendarOpen && (
+                <div className="absolute right-0 top-full z-40 mt-2 w-[330px] sm:w-[370px] rounded-2xl border border-[#EBE3D8] bg-white p-4 shadow-2xl space-y-4 animate-kpi-rise">
+                  <div className="flex items-center justify-between border-b border-[#EBE3D8] pb-2.5">
+                    <span className="text-xs font-bold text-[#0A1428]">
+                      Revenue Date &amp; Range Picker
+                    </span>
                     <button
-                      key={m.id}
                       type="button"
-                      onClick={() => switchCalendarMode(m.id)}
-                      className={`rounded-lg py-1.5 transition-colors cursor-pointer ${
-                        filter.mode === m.id
-                          ? 'bg-[#C2440F] text-white shadow-2xs'
-                          : 'text-[#47526B] hover:text-[#0A1428]'
-                      }`}
+                      onClick={() => setCalendarOpen(false)}
+                      aria-label="Close calendar"
+                      className="rounded-lg p-1 text-[#47526B] hover:text-[#C2440F] cursor-pointer"
                     >
-                      {m.label}
+                      <X className="h-4 w-4" />
                     </button>
-                  ))}
-                </div>
+                  </div>
 
-                {filter.mode === 'SINGLE_DATE' && (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
+                  {/* Mode Selector Tabs */}
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-1 text-[11px] font-semibold">
+                    {[
+                      { id: 'SINGLE_DATE' as const, label: 'Date' },
+                      { id: 'DATE_RANGE' as const, label: 'From → To' },
+                      { id: 'TEN_YEARS' as const, label: '10 Years' },
+                    ].map((m) => (
                       <button
+                        key={m.id}
                         type="button"
-                        onClick={() => shiftMonth(-1)}
-                        aria-label="Previous month"
-                        className="rounded-lg border border-[#EBE3D8] p-1.5 text-[#47526B] hover:border-[#C2440F] hover:text-[#C2440F] cursor-pointer"
+                        onClick={() => switchCalendarMode(m.id)}
+                        className={`rounded-lg py-1.5 transition-colors cursor-pointer ${
+                          filter.mode === m.id
+                            ? 'bg-[#C2440F] text-white shadow-2xs'
+                            : 'text-[#47526B] hover:text-[#0A1428]'
+                        }`}
                       >
-                        <ChevronLeft className="h-4 w-4" />
+                        {m.label}
                       </button>
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#0A1428]">
-                        <span>{MONTHS[viewMonth]}</span>
-                        <select
-                          aria-label="Calendar year"
-                          value={viewYear}
-                          onChange={(e) => setViewYear(Number(e.target.value))}
-                          className="rounded-md border border-[#EBE3D8] bg-[#FAF6F0] px-1.5 py-0.5 font-mono-num text-xs font-bold text-[#C2440F]"
+                    ))}
+                  </div>
+
+                  {filter.mode === 'SINGLE_DATE' && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => shiftMonth(-1)}
+                          aria-label="Previous month"
+                          className="rounded-lg border border-[#EBE3D8] p-1.5 text-[#47526B] hover:border-[#C2440F] hover:text-[#C2440F] cursor-pointer"
                         >
-                          {selectableYears.map((yr) => (
-                            <option key={yr} value={yr}>
-                              {yr}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => shiftMonth(1)}
-                        aria-label="Next month"
-                        className="rounded-lg border border-[#EBE3D8] p-1.5 text-[#47526B] hover:border-[#C2440F] hover:text-[#C2440F] cursor-pointer"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-[#47526B]">
-                      {WEEKDAYS.map((w) => (
-                        <div key={w} className="py-1">
-                          {w}
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-[#0A1428]">
+                          <span>{MONTHS[viewMonth]}</span>
+                          <select
+                            aria-label="Calendar year"
+                            value={viewYear}
+                            onChange={(e) => setViewYear(Number(e.target.value))}
+                            className="rounded-md border border-[#EBE3D8] bg-[#FAF6F0] px-1.5 py-0.5 font-mono-num text-xs font-bold text-[#C2440F]"
+                          >
+                            {selectableYears.map((yr) => (
+                              <option key={yr} value={yr}>
+                                {yr}
+                              </option>
+                            ))}
+                          </select>
                         </div>
-                      ))}
-                      {calendarDaysGrid.map((cell, idx) =>
-                        cell ? (
+                        <button
+                          type="button"
+                          onClick={() => shiftMonth(1)}
+                          aria-label="Next month"
+                          className="rounded-lg border border-[#EBE3D8] p-1.5 text-[#47526B] hover:border-[#C2440F] hover:text-[#C2440F] cursor-pointer"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-[#47526B]">
+                        {WEEKDAYS.map((w) => (
+                          <div key={w} className="py-1">
+                            {w}
+                          </div>
+                        ))}
+                        {calendarDaysGrid.map((cell, idx) =>
+                          cell ? (
+                            <button
+                              key={cell.key}
+                              type="button"
+                              onClick={() => {
+                                setFilter((prev) => ({
+                                  ...prev,
+                                  mode: 'SINGLE_DATE',
+                                  singleDate: cell.key,
+                                }));
+                              }}
+                              className={`relative rounded-lg py-1.5 font-mono-num text-xs font-semibold transition-colors cursor-pointer ${
+                                filter.singleDate === cell.key
+                                  ? 'bg-[#C2440F] text-white'
+                                  : cell.key === todayKey
+                                    ? 'border border-[#C2440F]/50 bg-[#FFF4EC] text-[#C2440F]'
+                                    : 'hover:bg-[#FAF6F0] text-[#0A1428]'
+                              }`}
+                            >
+                              {cell.day}
+                              {activeDateSet.has(cell.key) && (
+                                <span
+                                  className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full ${
+                                    filter.singleDate === cell.key ? 'bg-white' : 'bg-[#C2440F]'
+                                  }`}
+                                />
+                              )}
+                            </button>
+                          ) : (
+                            <div key={`pad_${idx}`} />
+                          ),
+                        )}
+                      </div>
+
+                      <label className="block text-[11px] font-semibold text-[#47526B]">
+                        Exact Date
+                        <input
+                          type="date"
+                          min={`${currentYear - 9}-01-01`}
+                          max={todayKey}
+                          value={filter.singleDate}
+                          onChange={(e) => {
+                            if (!e.target.value) return;
+                            const [y, m] = e.target.value.split('-').map(Number);
+                            if (y && m) {
+                              setViewYear(y);
+                              setViewMonth(m - 1);
+                            }
+                            setFilter((prev) => ({
+                              ...prev,
+                              mode: 'SINGLE_DATE',
+                              singleDate: e.target.value,
+                            }));
+                          }}
+                          className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-[#FCFAF7] px-2.5 py-1.5 font-mono-num text-xs text-[#0A1428]"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {filter.mode === 'DATE_RANGE' && (
+                    <div className="space-y-3 text-xs">
+                      <label className="block">
+                        <span className="font-semibold text-[#0A1428]">From Date</span>
+                        <input
+                          type="date"
+                          min={`${currentYear - 9}-01-01`}
+                          max={todayKey}
+                          value={filter.fromDate}
+                          onChange={(e) =>
+                            setFilter((prev) => ({
+                              ...prev,
+                              mode: 'DATE_RANGE',
+                              fromDate: e.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-[#FCFAF7] px-3 py-2 font-mono-num text-xs text-[#0A1428]"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="font-semibold text-[#0A1428]">To Date</span>
+                        <input
+                          type="date"
+                          min={`${currentYear - 9}-01-01`}
+                          max={todayKey}
+                          value={filter.toDate}
+                          onChange={(e) =>
+                            setFilter((prev) => ({
+                              ...prev,
+                              mode: 'DATE_RANGE',
+                              toDate: e.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-[#FCFAF7] px-3 py-2 font-mono-num text-xs text-[#0A1428]"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {filter.mode === 'TEN_YEARS' && (
+                    <div className="space-y-2.5">
+                      <p className="text-xs text-[#47526B]">
+                        Showing combined revenue across all 10 years ({currentYear - 9} – {currentYear}). Click any year to zoom in:
+                      </p>
+                      <div className="max-h-52 overflow-y-auto divide-y divide-[#EBE3D8] rounded-xl border border-[#EBE3D8] bg-[#FCFAF7]">
+                        {collections.yearlyBreakdown.map((yrRow) => (
                           <button
-                            key={cell.key}
+                            key={yrRow.year}
                             type="button"
                             onClick={() => {
-                              setFilter((prev) => ({
-                                ...prev,
-                                mode: 'SINGLE_DATE',
-                                singleDate: cell.key,
-                              }));
+                              setFilter({
+                                mode: 'DATE_RANGE',
+                                singleDate: todayKey,
+                                fromDate: `${yrRow.year}-01-01`,
+                                toDate: `${yrRow.year}-12-31`,
+                              });
+                              setCalendarOpen(false);
                             }}
-                            className={`relative rounded-lg py-1.5 font-mono-num text-xs font-semibold transition-colors cursor-pointer ${
-                              filter.singleDate === cell.key
-                                ? 'bg-[#C2440F] text-white'
-                                : cell.key === todayKey
-                                  ? 'border border-[#C2440F]/50 bg-[#FFF4EC] text-[#C2440F]'
-                                  : 'hover:bg-[#FAF6F0] text-[#0A1428]'
-                            }`}
+                            className="w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-[#FFF4EC] transition-colors cursor-pointer"
                           >
-                            {cell.day}
-                            {activeDateSet.has(cell.key) && (
-                              <span
-                                className={`absolute bottom-0.5 left-1/2 -translate-x-1/2 h-1 w-1 rounded-full ${
-                                  filter.singleDate === cell.key ? 'bg-white' : 'bg-[#C2440F]'
-                                }`}
-                              />
-                            )}
+                            <span className="font-mono-num font-bold text-[#0A1428]">
+                              {yrRow.year} ({yrRow.billsCount} bills)
+                            </span>
+                            <span className="font-mono-num font-bold text-[#C2440F]">
+                              {formatINR(yrRow.revenuePaise)}
+                            </span>
                           </button>
-                        ) : (
-                          <div key={`pad_${idx}`} />
-                        ),
-                      )}
+                        ))}
+                      </div>
                     </div>
-
-                    <label className="block text-[11px] font-semibold text-[#47526B]">
-                      Exact Date
-                      <input
-                        type="date"
-                        min={`${currentYear - 9}-01-01`}
-                        max={todayKey}
-                        value={filter.singleDate}
-                        onChange={(e) => {
-                          if (!e.target.value) return;
-                          const [y, m] = e.target.value.split('-').map(Number);
-                          if (y && m) {
-                            setViewYear(y);
-                            setViewMonth(m - 1);
-                          }
-                          setFilter((prev) => ({
-                            ...prev,
-                            mode: 'SINGLE_DATE',
-                            singleDate: e.target.value,
-                          }));
-                        }}
-                        className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-[#FCFAF7] px-2.5 py-1.5 font-mono-num text-xs text-[#0A1428]"
-                      />
-                    </label>
-                  </div>
-                )}
-
-                {filter.mode === 'DATE_RANGE' && (
-                  <div className="space-y-3 text-xs">
-                    <label className="block">
-                      <span className="font-semibold text-[#0A1428]">From Date</span>
-                      <input
-                        type="date"
-                        min={`${currentYear - 9}-01-01`}
-                        max={todayKey}
-                        value={filter.fromDate}
-                        onChange={(e) =>
-                          setFilter((prev) => ({
-                            ...prev,
-                            mode: 'DATE_RANGE',
-                            fromDate: e.target.value,
-                          }))
-                        }
-                        className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-[#FCFAF7] px-3 py-2 font-mono-num text-xs text-[#0A1428]"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="font-semibold text-[#0A1428]">To Date</span>
-                      <input
-                        type="date"
-                        min={`${currentYear - 9}-01-01`}
-                        max={todayKey}
-                        value={filter.toDate}
-                        onChange={(e) =>
-                          setFilter((prev) => ({
-                            ...prev,
-                            mode: 'DATE_RANGE',
-                            toDate: e.target.value,
-                          }))
-                        }
-                        className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-[#FCFAF7] px-3 py-2 font-mono-num text-xs text-[#0A1428]"
-                      />
-                    </label>
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const d7 = new Date();
-                          d7.setDate(d7.getDate() - 6);
-                          setFilter((prev) => ({
-                            ...prev,
-                            mode: 'DATE_RANGE',
-                            fromDate: toLocalDateKey(d7),
-                            toDate: todayKey,
-                          }));
-                        }}
-                        className="rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] px-2.5 py-1 text-[11px] font-semibold text-[#0A1428] hover:border-[#C2440F] cursor-pointer"
-                      >
-                        Last 7 Days
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const now = new Date();
-                          const firstMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
-                          setFilter((prev) => ({
-                            ...prev,
-                            mode: 'DATE_RANGE',
-                            fromDate: firstMonth,
-                            toDate: todayKey,
-                          }));
-                        }}
-                        className="rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] px-2.5 py-1 text-[11px] font-semibold text-[#0A1428] hover:border-[#C2440F] cursor-pointer"
-                      >
-                        This Month
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {filter.mode === 'TEN_YEARS' && (
-                  <div className="space-y-2.5">
-                    <p className="text-xs text-[#47526B]">
-                      Showing combined revenue and products bought across all 10 years ({currentYear - 9} – {currentYear}). Click any year to filter that year:
-                    </p>
-                    <div className="max-h-52 overflow-y-auto divide-y divide-[#EBE3D8] rounded-xl border border-[#EBE3D8] bg-[#FCFAF7]">
-                      {collections.yearlyBreakdown.map((yrRow) => (
-                        <button
-                          key={yrRow.year}
-                          type="button"
-                          onClick={() => {
-                            setFilter({
-                              mode: 'DATE_RANGE',
-                              singleDate: todayKey,
-                              fromDate: `${yrRow.year}-01-01`,
-                              toDate: `${yrRow.year}-12-31`,
-                            });
-                            setCalendarOpen(false);
-                          }}
-                          className="w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-[#FFF4EC] transition-colors cursor-pointer"
-                        >
-                          <span className="font-mono-num font-bold text-[#0A1428]">
-                            {yrRow.year} ({yrRow.billsCount} bills)
-                          </span>
-                          <span className="font-mono-num font-bold text-[#C2440F]">
-                            {formatINR(yrRow.revenuePaise)}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Separate Cash / UPI / Card + Hero Total KPI Cards */}
+        {/* 4 Tactile Animated KPI Cards */}
         <div
           key={`${activePeriodLabel}-${totalRev}`}
           className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
         >
           {/* Focal Navy Hero Card */}
-          <div className="relative overflow-hidden rounded-2xl border border-[#1d3054] bg-gradient-to-br from-[#0A1428] via-[#10203d] to-[#192f57] p-5 text-white shadow-[0_14px_30px_-18px_rgba(10,20,40,0.55)] nex-kpi-lift animate-kpi-rise stagger-1">
+          <div
+            onMouseEnter={() => setHoveredTender('ALL')}
+            className="nex-sheen-card relative overflow-hidden rounded-2xl border border-[#1d3054] bg-gradient-to-br from-[#0A1428] via-[#10203d] to-[#1d3561] p-5 text-white shadow-[0_18px_36px_-18px_rgba(10,20,40,0.62)] nex-kpi-lift animate-kpi-rise stagger-1"
+          >
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -right-8 -bottom-8 h-28 w-28 rounded-full bg-[#C2440F]/30 blur-2xl"
+              className="pointer-events-none absolute -right-10 -bottom-10 h-32 w-32 rounded-full bg-[#C2440F]/35 blur-2xl animate-ambient-drift"
             />
             <div className="relative flex items-center justify-between">
               <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#F29A63]">
                 Period Total Revenue
               </span>
-              <span className="rounded-lg bg-white/10 border border-white/15 p-1.5 text-[#F29A63]">
+              <span className="rounded-xl bg-white/10 border border-white/15 p-2 text-[#F29A63] animate-subtle-float">
                 <TrendingUp className="h-3.5 w-3.5" />
               </span>
             </div>
-            <p className="relative mt-3 font-mono-num text-[26px] leading-none font-extrabold tracking-tight text-white">
-              {formatINR(totalRev)}
+            <p className="relative mt-3 font-mono-num text-[28px] leading-none font-extrabold tracking-tight text-white">
+              {formatINR(animTotalPaise)}
             </p>
-            <div className="relative mt-3 flex items-center justify-between text-[11px] text-white/75 border-t border-white/10 pt-2.5">
+            <div className="relative mt-4 flex items-center justify-between text-[11px] text-white/80 border-t border-white/12 pt-2.5">
               <span>{collections.billsCount} order(s)</span>
-              <span className="font-mono-num font-semibold text-[#F2CDB3]">
-                Avg {formatINR(avgBillPaise)}
+              <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono-num font-bold text-[#F2CDB3]">
+                Avg {formatINR(animAvgPaise)}
               </span>
             </div>
           </div>
 
           {/* Cash Card */}
-          <div className="nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-2 flex flex-col justify-between">
+          <div
+            onMouseEnter={() => setHoveredTender('CASH')}
+            onMouseLeave={() => setHoveredTender('ALL')}
+            className="nex-sheen-card nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-2 flex flex-col justify-between cursor-default"
+          >
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#47526B]">
                   Cash Collection
                 </span>
-                <span className="rounded-xl bg-[#effaf4] border border-[#bde3cf] p-1.5 text-[#157f5c]">
+                <span className="rounded-xl bg-[#effaf4] border border-[#bde3cf] p-2 text-[#157f5c]">
                   <IndianRupee className="h-3.5 w-3.5" />
                 </span>
               </div>
-              <p className="mt-3 font-mono-num text-2xl font-extrabold tracking-tight text-[#0A1428]">
-                {formatINR(collections.cashPaise)}
+              <p className="mt-3 font-mono-num text-[26px] leading-none font-extrabold tracking-tight text-[#0A1428]">
+                {formatINR(animCashPaise)}
               </p>
             </div>
-            <div className="mt-3 space-y-1.5">
+            <div className="mt-4 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-[#47526B]">
                 <span>{collections.cashCount} Cash bill(s)</span>
                 <span className="font-mono-num font-bold text-[#157f5c]">{cashPct}%</span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eef2f0]">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eaf2ee]">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#157f5c] to-[#27a87d] transition-all duration-700 ease-out"
+                  className="h-full rounded-full bg-gradient-to-r from-[#157f5c] to-[#2bc08e] transition-all duration-700 ease-out"
                   style={{ width: `${cashPct}%` }}
                 />
               </div>
@@ -522,28 +681,32 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           </div>
 
           {/* UPI Card */}
-          <div className="nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-3 flex flex-col justify-between">
+          <div
+            onMouseEnter={() => setHoveredTender('UPI')}
+            onMouseLeave={() => setHoveredTender('ALL')}
+            className="nex-sheen-card nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-3 flex flex-col justify-between cursor-default"
+          >
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#47526B]">
                   UPI / QR Collection
                 </span>
-                <span className="rounded-xl bg-[#FFF4EC] border border-[#F2CDB3] p-1.5 text-[#C2440F]">
+                <span className="rounded-xl bg-[#FFF4EC] border border-[#F2CDB3] p-2 text-[#C2440F]">
                   <QrCode className="h-3.5 w-3.5" />
                 </span>
               </div>
-              <p className="mt-3 font-mono-num text-2xl font-extrabold tracking-tight text-[#C2440F]">
-                {formatINR(collections.upiPaise)}
+              <p className="mt-3 font-mono-num text-[26px] leading-none font-extrabold tracking-tight text-[#C2440F]">
+                {formatINR(animUpiPaise)}
               </p>
             </div>
-            <div className="mt-3 space-y-1.5">
+            <div className="mt-4 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-[#47526B]">
                 <span>{collections.upiCount} UPI bill(s)</span>
                 <span className="font-mono-num font-bold text-[#C2440F]">{upiPct}%</span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#f8ede5]">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#f8ece3]">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#C2440F] to-[#eb7a3c] transition-all duration-700 ease-out"
+                  className="h-full rounded-full bg-gradient-to-r from-[#C2440F] to-[#f08344] transition-all duration-700 ease-out"
                   style={{ width: `${upiPct}%` }}
                 />
               </div>
@@ -551,28 +714,32 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           </div>
 
           {/* Card Collection */}
-          <div className="nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-4 flex flex-col justify-between">
+          <div
+            onMouseEnter={() => setHoveredTender('CARD')}
+            onMouseLeave={() => setHoveredTender('ALL')}
+            className="nex-sheen-card nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-4 flex flex-col justify-between cursor-default"
+          >
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#47526B]">
                   Card Collection
                 </span>
-                <span className="rounded-xl bg-[#F4F6FA] border border-[#DCE2EC] p-1.5 text-[#0A1428]">
+                <span className="rounded-xl bg-[#F4F6FA] border border-[#DCE2EC] p-2 text-[#0A1428]">
                   <CreditCard className="h-3.5 w-3.5" />
                 </span>
               </div>
-              <p className="mt-3 font-mono-num text-2xl font-extrabold tracking-tight text-[#0A1428]">
-                {formatINR(collections.cardPaise)}
+              <p className="mt-3 font-mono-num text-[26px] leading-none font-extrabold tracking-tight text-[#0A1428]">
+                {formatINR(animCardPaise)}
               </p>
             </div>
-            <div className="mt-3 space-y-1.5">
+            <div className="mt-4 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-[#47526B]">
                 <span>{collections.cardCount} Card bill(s)</span>
                 <span className="font-mono-num font-bold text-[#0A1428]">{cardPct}%</span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#edf0f5]">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#ebeff5]">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#0A1428] to-[#3a527a] transition-all duration-700 ease-out"
+                  className="h-full rounded-full bg-gradient-to-r from-[#0A1428] to-[#3f5885] transition-all duration-700 ease-out"
                   style={{ width: `${cardPct}%` }}
                 />
               </div>
@@ -580,80 +747,238 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Animated Tender Mix Breakdown Bar */}
-        <div className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0]/80 p-4 space-y-2.5 animate-kpi-rise stagger-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-[#0A1428]">
-              Payment Mode Mix · {activePeriodLabel}
-            </span>
-            <div className="flex flex-wrap items-center gap-3 font-mono-num text-[11px] font-semibold">
-              <span className="inline-flex items-center gap-1.5 text-[#157f5c]">
-                <span className="h-2 w-2 rounded-full bg-[#157f5c]" />
-                Cash {cashPct}%
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[#C2440F]">
-                <span className="h-2 w-2 rounded-full bg-[#C2440F]" />
-                UPI {upiPct}%
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-[#0A1428]">
-                <span className="h-2 w-2 rounded-full bg-[#0A1428]" />
-                Card {cardPct}%
-              </span>
+        {/* Visual Intelligence Grid: Interactive Donut Ring + Trend Pulse Chart */}
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          {/* Interactive Payment Donut */}
+          <div className="lg:col-span-5 rounded-2xl border border-[#EBE3D8] bg-gradient-to-br from-[#FFFCF9] to-[#FAF4EC] p-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-5 animate-kpi-rise stagger-2">
+            <div className="relative h-40 w-40 shrink-0">
+              <svg viewBox="0 0 156 156" className="h-full w-full -rotate-90 drop-shadow-xs">
+                <circle
+                  cx="78"
+                  cy="78"
+                  r={donutRadius}
+                  fill="none"
+                  stroke="#e9dfd3"
+                  strokeWidth="18"
+                />
+                {totalRev > 0 && cashPct > 0 && (
+                  <circle
+                    cx="78"
+                    cy="78"
+                    r={donutRadius}
+                    fill="none"
+                    stroke="#157f5c"
+                    strokeWidth={hoveredTender === 'CASH' ? '22' : '18'}
+                    strokeDasharray={`${cashArc} ${donutCircumference}`}
+                    strokeDashoffset={0}
+                    strokeLinecap="butt"
+                    className="transition-all duration-500 ease-out cursor-pointer"
+                    onMouseEnter={() => setHoveredTender('CASH')}
+                    onMouseLeave={() => setHoveredTender('ALL')}
+                  />
+                )}
+                {totalRev > 0 && upiPct > 0 && (
+                  <circle
+                    cx="78"
+                    cy="78"
+                    r={donutRadius}
+                    fill="none"
+                    stroke="#C2440F"
+                    strokeWidth={hoveredTender === 'UPI' ? '22' : '18'}
+                    strokeDasharray={`${upiArc} ${donutCircumference}`}
+                    strokeDashoffset={-cashArc}
+                    strokeLinecap="butt"
+                    className="transition-all duration-500 ease-out cursor-pointer"
+                    onMouseEnter={() => setHoveredTender('UPI')}
+                    onMouseLeave={() => setHoveredTender('ALL')}
+                  />
+                )}
+                {totalRev > 0 && cardPct > 0 && (
+                  <circle
+                    cx="78"
+                    cy="78"
+                    r={donutRadius}
+                    fill="none"
+                    stroke="#0A1428"
+                    strokeWidth={hoveredTender === 'CARD' ? '22' : '18'}
+                    strokeDasharray={`${cardArc} ${donutCircumference}`}
+                    strokeDashoffset={-(cashArc + upiArc)}
+                    strokeLinecap="butt"
+                    className="transition-all duration-500 ease-out cursor-pointer"
+                    onMouseEnter={() => setHoveredTender('CARD')}
+                    onMouseLeave={() => setHoveredTender('ALL')}
+                  />
+                )}
+              </svg>
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+                <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-[#47526B]">
+                  {centerReadout.label}
+                </span>
+                <span
+                  className="font-mono-num text-sm font-extrabold leading-tight mt-0.5 transition-colors"
+                  style={{ color: centerReadout.color }}
+                >
+                  {centerReadout.value}
+                </span>
+                <span className="text-[9.5px] font-medium text-[#647188] mt-0.5">
+                  {centerReadout.sub}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex-1 w-full space-y-2.5 text-xs">
+              <div className="text-[10.5px] font-bold uppercase tracking-[0.15em] text-[#47526B]">
+                Interactive Payment Split
+              </div>
+              {[
+                { key: 'CASH' as const, label: 'Cash', pct: cashPct, amt: collections.cashPaise, dot: 'bg-[#157f5c]', text: 'text-[#157f5c]' },
+                { key: 'UPI' as const, label: 'UPI / QR', pct: upiPct, amt: collections.upiPaise, dot: 'bg-[#C2440F]', text: 'text-[#C2440F]' },
+                { key: 'CARD' as const, label: 'Card', pct: cardPct, amt: collections.cardPaise, dot: 'bg-[#0A1428]', text: 'text-[#0A1428]' },
+              ].map((seg) => (
+                <button
+                  key={seg.key}
+                  type="button"
+                  onMouseEnter={() => setHoveredTender(seg.key)}
+                  onMouseLeave={() => setHoveredTender('ALL')}
+                  onClick={() => setHoveredTender((prev) => (prev === seg.key ? 'ALL' : seg.key))}
+                  className={`w-full flex items-center justify-between rounded-xl border px-3 py-2 transition-all duration-200 cursor-pointer ${
+                    hoveredTender === seg.key
+                      ? 'border-[#C2440F]/50 bg-white shadow-sm translate-x-0.5'
+                      : 'border-[#EBE3D8] bg-white/65 hover:bg-white'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 font-semibold text-[#0A1428]">
+                    <span className={`h-2.5 w-2.5 rounded-full ${seg.dot}`} />
+                    {seg.label}
+                  </span>
+                  <span className="font-mono-num text-[11px]">
+                    <strong className={seg.text}>{seg.pct}%</strong>{' '}
+                    <span className="text-[#47526B]">· {formatINR(seg.amt)}</span>
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="flex h-3 w-full overflow-hidden rounded-full bg-[#ebe4db] p-0.5 gap-0.5">
-            {totalRev > 0 ? (
-              <>
-                {cashPct > 0 && (
-                  <div
-                    title={`Cash: ${formatINR(collections.cashPaise)} (${cashPct}%)`}
-                    className="h-full rounded-full bg-gradient-to-r from-[#157f5c] to-[#27a87d] animate-bar-grow transition-all duration-700"
-                    style={{ width: `${cashPct}%` }}
-                  />
-                )}
-                {upiPct > 0 && (
-                  <div
-                    title={`UPI / QR: ${formatINR(collections.upiPaise)} (${upiPct}%)`}
-                    className="h-full rounded-full bg-gradient-to-r from-[#C2440F] to-[#eb7a3c] animate-bar-grow transition-all duration-700"
-                    style={{ width: `${upiPct}%` }}
-                  />
-                )}
-                {cardPct > 0 && (
-                  <div
-                    title={`Card: ${formatINR(collections.cardPaise)} (${cardPct}%)`}
-                    className="h-full rounded-full bg-gradient-to-r from-[#0A1428] to-[#3a527a] animate-bar-grow transition-all duration-700"
-                    style={{ width: `${cardPct}%` }}
-                  />
-                )}
-              </>
-            ) : (
-              <div className="h-full w-full rounded-full bg-[#dfd7cc]/70" />
-            )}
+          {/* Interactive Revenue Pulse Bar Chart */}
+          <div className="lg:col-span-7 rounded-2xl border border-[#EBE3D8] bg-white p-5 flex flex-col justify-between gap-4 animate-kpi-rise stagger-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[10.5px] font-bold uppercase tracking-[0.15em] text-[#C2440F]">
+                  {filter.mode === 'TEN_YEARS' ? '10-Year Revenue Trend' : 'Last 7 Days Pulse'}
+                </p>
+                <h4 className="font-serif-editorial text-lg font-normal text-[#0A1428]">
+                  {filter.mode === 'TEN_YEARS'
+                    ? 'Annual Store Revenue (Click bar to inspect year)'
+                    : 'Daily Collections Momentum (Click bar to filter day)'}
+                </h4>
+              </div>
+              {hoveredBarIndex !== null && trendBars[hoveredBarIndex] && (
+                <div className="rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3 py-1 font-mono-num text-[11px] font-bold text-[#C2440F] animate-kpi-rise">
+                  {trendBars[hoveredBarIndex].label}: {formatINR(trendBars[hoveredBarIndex].valuePaise)} ({trendBars[hoveredBarIndex].count} bills)
+                </div>
+              )}
+            </div>
+
+            <div className="flex h-44 items-end justify-between gap-2 sm:gap-3 border-b border-[#EBE3D8] pb-2 pt-6 px-1">
+              {trendBars.map((bar, idx) => {
+                const heightPct =
+                  maxBarPaise > 0
+                    ? Math.max(bar.valuePaise > 0 ? 12 : 4, Math.round((bar.valuePaise / maxBarPaise) * 100))
+                    : 6;
+                const isPeak = maxBarPaise > 0 && bar.valuePaise === maxBarPaise;
+                const isHovered = hoveredBarIndex === idx;
+                return (
+                  <button
+                    key={bar.label}
+                    type="button"
+                    onMouseEnter={() => setHoveredBarIndex(idx)}
+                    onMouseLeave={() => setHoveredBarIndex(null)}
+                    onClick={() => {
+                      if ('yearFilter' in bar && bar.yearFilter) {
+                        setFilter({
+                          mode: 'DATE_RANGE',
+                          singleDate: todayKey,
+                          fromDate: `${bar.yearFilter}-01-01`,
+                          toDate: `${bar.yearFilter}-12-31`,
+                        });
+                      } else if ('dateFilter' in bar && bar.dateFilter) {
+                        setFilter((prev) => ({
+                          ...prev,
+                          mode: 'SINGLE_DATE',
+                          singleDate: bar.dateFilter,
+                        }));
+                      }
+                    }}
+                    className="group relative flex h-full flex-1 flex-col items-center justify-end gap-1.5 cursor-pointer"
+                  >
+                    {bar.valuePaise > 0 && (
+                      <span
+                        className={`font-mono-num text-[9.5px] font-bold transition-all duration-200 ${
+                          isHovered || isPeak ? 'text-[#C2440F] -translate-y-0.5' : 'text-[#647188]'
+                        }`}
+                      >
+                        ₹{Math.round(bar.valuePaise / 100)}
+                      </span>
+                    )}
+                    <div className="relative flex w-full max-w-[44px] flex-1 items-end">
+                      <div
+                        className={`w-full rounded-t-xl animate-bar-rise transition-all duration-300 ${
+                          bar.valuePaise <= 0
+                            ? 'bg-[#ede6dd]'
+                            : isPeak
+                              ? 'bg-gradient-to-t from-[#0A1428] via-[#C2440F] to-[#f08344] shadow-[0_8px_18px_-8px_rgba(194,68,15,0.55)]'
+                              : isHovered
+                                ? 'bg-gradient-to-t from-[#C2440F] to-[#f29a63] shadow-[0_8px_16px_-8px_rgba(194,68,15,0.45)]'
+                                : 'bg-gradient-to-t from-[#d96c3b] to-[#f3b58e] group-hover:from-[#C2440F] group-hover:to-[#f08344]'
+                        }`}
+                        style={{
+                          height: `${heightPct}%`,
+                          animationDelay: `${idx * 45}ms`,
+                        }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 px-1">
+              {trendBars.map((bar) => (
+                <span
+                  key={`lbl_${bar.label}`}
+                  className="flex-1 text-center font-mono-num text-[10px] font-semibold text-[#47526B] truncate"
+                >
+                  {bar.label}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Products Bought in Selected Date / Range / 10-Year Period */}
-      <section className="nex-panel bg-white overflow-hidden animate-card-enter">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EBE3D8] bg-[#FAF6F0] px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <ShoppingBag className="h-4 w-4 text-[#C2440F]" />
+      {/* Ranked Products Bought Intelligence Table */}
+      <section className="nex-panel bg-white overflow-hidden animate-kpi-rise stagger-2">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EBE3D8] bg-gradient-to-r from-[#FAF6F0] via-[#FFF9F4] to-[#FAF6F0] px-6 py-4">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#F2CDB3] bg-white text-[#C2440F] shadow-2xs">
+              <ShoppingBag className="h-4 w-4" />
+            </span>
             <div>
-              <h3 className="font-serif-editorial text-lg font-normal text-[#0A1428]">
+              <h3 className="font-serif-editorial text-xl font-normal text-[#0A1428]">
                 Products Bought ({collections.productsBought.length})
               </h3>
               <p className="text-[11px] text-[#47526B]">
-                All items customers bought during {activePeriodLabel}
+                Ranked by revenue generated during {activePeriodLabel}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[#47526B]">
-            <span className="rounded-lg border border-[#F2CDB3] bg-white px-2.5 py-1 font-mono-num text-[11px] font-semibold text-[#C2440F]">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#47526B]">
+            <span className="rounded-xl border border-[#F2CDB3] bg-white px-3 py-1.5 font-mono-num text-[11px] font-bold text-[#C2440F] shadow-2xs">
               {totalQtySold} total unit(s) sold
             </span>
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1">
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-[#EBE3D8] bg-white px-3 py-1.5 shadow-2xs">
               <Package className="h-3.5 w-3.5 text-[#157f5c]" />
               <span>
                 Shelf Items: <strong className="text-[#0A1428]">{branchProducts.length}</strong>
@@ -664,19 +989,25 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
         </div>
 
         {collections.productsBought.length === 0 ? (
-          <div className="py-12 px-6 text-center text-xs text-[#47526B]">
-            No products were bought in the selected period. Pick another date or switch to From → To / 10 Years in the Calendar popup.
+          <div className="py-14 px-6 text-center space-y-2">
+            <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] text-[#C2440F]">
+              <ShoppingBag className="h-5 w-5" />
+            </div>
+            <p className="text-xs font-semibold text-[#0A1428]">No items sold in this window</p>
+            <p className="text-xs text-[#47526B]">
+              Pick another date, click any bar above, or switch to 7D / Month / 10Y to explore sales.
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[11px] uppercase tracking-wider text-[#47526B]">
+              <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[10.5px] uppercase tracking-wider text-[#47526B]">
                 <tr>
-                  <th className="px-5 py-3 font-semibold">Product</th>
-                  <th className="px-5 py-3 font-semibold">Qty Bought</th>
-                  <th className="px-5 py-3 font-semibold">Orders</th>
-                  <th className="px-5 py-3 font-semibold">Avg Price</th>
-                  <th className="px-5 py-3 font-semibold text-right">Revenue &amp; Share</th>
+                  <th className="px-6 py-3 font-bold">Product</th>
+                  <th className="px-5 py-3 font-bold">Qty Bought</th>
+                  <th className="px-5 py-3 font-bold">Orders</th>
+                  <th className="px-5 py-3 font-bold">Avg Price</th>
+                  <th className="px-6 py-3 font-bold text-right">Revenue &amp; Share</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EBE3D8]">
@@ -685,21 +1016,24 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                     topProductRevenue > 0
                       ? Math.max(8, Math.round((item.revenuePaise / topProductRevenue) * 100))
                       : 0;
+                  const shareOfTotal =
+                    totalRev > 0 ? Math.round((item.revenuePaise / totalRev) * 100) : 0;
                   return (
                     <tr
                       key={item.productId}
-                      className="group hover:bg-[#FFF9F4] transition-colors duration-150"
+                      style={{ animationDelay: `${idx * 45}ms` }}
+                      className="group animate-row-slide hover:bg-gradient-to-r hover:from-[#FFF8F2] hover:to-transparent transition-all duration-150"
                     >
-                      <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-3">
+                      <td className="px-6 py-3.5">
+                        <div className="flex items-center gap-3.5">
                           <span
-                            className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono-num text-[10px] font-bold ${
+                            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono-num text-[10px] font-bold transition-transform duration-200 group-hover:scale-110 ${
                               idx === 0
-                                ? 'bg-[#C2440F] text-white'
+                                ? 'bg-gradient-to-br from-[#C2440F] to-[#eb7a3c] text-white shadow-sm'
                                 : 'bg-[#FAF6F0] border border-[#EBE3D8] text-[#47526B]'
                             }`}
                           >
-                            {idx + 1}
+                            {idx === 0 ? <Award className="h-3.5 w-3.5" /> : idx + 1}
                           </span>
                           <img
                             src={resolveProductImage({
@@ -708,15 +1042,26 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                               category: item.category,
                             })}
                             alt={item.name}
-                            className={`h-10 w-11 rounded-xl border border-[#EBE3D8] bg-white shrink-0 transition-transform duration-200 group-hover:scale-105 ${
+                            className={`h-11 w-12 rounded-xl border border-[#EBE3D8] bg-white shrink-0 shadow-2xs transition-transform duration-200 group-hover:scale-105 ${
                               isPlaceholderArtUrl(item.imageUrl)
                                 ? 'object-cover'
-                                : 'object-contain p-0.5'
+                                : 'object-contain p-1'
                             }`}
                           />
                           <div>
-                            <div className="font-bold text-[#0A1428]">{item.name}</div>
-                            <div className="font-mono-num text-[10px] text-[#47526B]">{item.sku}</div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-[#0A1428] text-[13px]">
+                                {item.name}
+                              </span>
+                              {idx === 0 && (
+                                <span className="rounded-full border border-[#F2CDB3] bg-[#FFF4EC] px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-[#C2440F]">
+                                  Top Seller
+                                </span>
+                              )}
+                            </div>
+                            <div className="font-mono-num text-[10px] text-[#47526B]">
+                              {item.sku} · {item.category}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -729,14 +1074,19 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                       <td className="px-5 py-3.5 font-mono-num text-[#47526B]">
                         {formatINR(item.avgUnitPaise)}
                       </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex flex-col items-end gap-1 min-w-[120px]">
-                          <span className="font-mono-num font-extrabold text-[#C2440F]">
-                            {formatINR(item.revenuePaise)}
-                          </span>
-                          <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#f5eae1]">
+                      <td className="px-6 py-3.5 text-right">
+                        <div className="inline-flex flex-col items-end gap-1.5 min-w-[140px]">
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-mono-num text-[10px] font-semibold text-[#647188]">
+                              {shareOfTotal}%
+                            </span>
+                            <span className="font-mono-num text-[13px] font-extrabold text-[#C2440F]">
+                              {formatINR(item.revenuePaise)}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#f5eae1]">
                             <div
-                              className="h-full rounded-full bg-gradient-to-r from-[#C2440F] to-[#eb7a3c] animate-bar-grow transition-all duration-700"
+                              className="h-full rounded-full bg-gradient-to-r from-[#C2440F] to-[#f08344] animate-bar-grow transition-all duration-700"
                               style={{ width: `${shareWidth}%` }}
                             />
                           </div>
