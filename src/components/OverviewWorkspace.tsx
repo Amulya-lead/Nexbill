@@ -9,6 +9,7 @@ import {
   IndianRupee,
   Package,
   QrCode,
+  Search,
   ShoppingBag,
   Sparkles,
   TrendingUp,
@@ -103,6 +104,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [hoveredTender, setHoveredTender] = useState<TenderHoverKey>('ALL');
   const [hoveredBarIndex, setHoveredBarIndex] = useState<number | null>(null);
+  const [productSearch, setProductSearch] = useState('');
   const [filter, setFilter] = useState<CollectionCalendarFilter>({
     mode: 'SINGLE_DATE',
     singleDate: todayKey,
@@ -139,6 +141,16 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
     (sum, item) => sum + item.qtyBought,
     0,
   );
+  const visibleProductsBought = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    if (!q) return collections.productsBought;
+    return collections.productsBought.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.sku.toLowerCase().includes(q) ||
+        (item.category ?? '').toLowerCase().includes(q),
+    );
+  }, [collections.productsBought, productSearch]);
 
   // Smoothly animated count-up figures
   const animTotalPaise = useCountUp(totalRev);
@@ -975,6 +987,18 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#47526B]">
+            {collections.productsBought.length > 0 && (
+              <div className="relative w-full sm:w-52">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7a869c]" />
+                <input
+                  type="text"
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  placeholder="Filter product or SKU..."
+                  className="w-full rounded-xl border border-[#EBE3D8] bg-white py-1.5 pl-8 pr-3 text-xs text-[#0A1428] shadow-2xs focus:border-[#C2440F] focus:outline-none transition-colors"
+                />
+              </div>
+            )}
             <span className="rounded-xl border border-[#F2CDB3] bg-white px-3 py-1.5 font-mono-num text-[11px] font-bold text-[#C2440F] shadow-2xs">
               {totalQtySold} total unit(s) sold
             </span>
@@ -988,14 +1012,20 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
           </div>
         </div>
 
-        {collections.productsBought.length === 0 ? (
+        {visibleProductsBought.length === 0 ? (
           <div className="py-14 px-6 text-center space-y-2">
             <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] text-[#C2440F]">
               <ShoppingBag className="h-5 w-5" />
             </div>
-            <p className="text-xs font-semibold text-[#0A1428]">No items sold in this window</p>
+            <p className="text-xs font-semibold text-[#0A1428]">
+              {productSearch.trim()
+                ? `No sold items match "${productSearch.trim()}"`
+                : 'No items sold in this window'}
+            </p>
             <p className="text-xs text-[#47526B]">
-              Pick another date, click any bar above, or switch to 7D / Month / 10Y to explore sales.
+              {productSearch.trim()
+                ? 'Clear the filter box to see all products sold in this period.'
+                : 'Pick another date, click any bar above, or switch to 7D / Month / 10Y to explore sales.'}
             </p>
           </div>
         ) : (
@@ -1011,7 +1041,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EBE3D8]">
-                {collections.productsBought.map((item, idx) => {
+                {visibleProductsBought.map((item, idx) => {
                   const shareWidth =
                     topProductRevenue > 0
                       ? Math.max(8, Math.round((item.revenuePaise / topProductRevenue) * 100))

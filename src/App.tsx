@@ -270,9 +270,9 @@ export function App() {
     <div className="h-screen flex flex-col overflow-hidden bg-[#FCFAF7] text-[#0A1428]">
       <DesktopTitleBar title="NexBill Retail OS" />
       <div className="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
-        {/* Hospital-OS Style Smooth Collapsible Navigation Slider */}
+        {/* Flagship Collapsible Navigation Slider */}
         <aside
-          className={`relative z-20 shrink-0 bg-[#FFFFFF] text-[#0A1428] flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#EBE3D8] lg:h-full lg:overflow-y-auto lg:overflow-x-hidden lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`relative z-20 shrink-0 bg-gradient-to-b from-[#FFFFFF] via-[#FFFFFF] to-[#FCF8F3] text-[#0A1428] flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#E7DDD1] shadow-[10px_0_30px_-26px_rgba(10,20,40,0.16)] lg:h-full lg:overflow-y-auto lg:overflow-x-hidden lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
             sliderCollapsed ? 'lg:w-[82px]' : 'lg:w-64'
           }`}
         >
@@ -320,22 +320,26 @@ export function App() {
                     type="button"
                     onClick={() => setActiveTab(item.id)}
                     title={sliderCollapsed ? `${item.label} — ${item.subtitle}` : undefined}
-                    className={`group relative flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-all duration-200 cursor-pointer ${
+                    className={`nex-sheen-card group relative flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-all duration-200 cursor-pointer ${
                       sliderCollapsed ? 'lg:justify-center lg:px-0' : ''
                     } ${
                       active
-                        ? 'border-[#C2440F] bg-gradient-to-r from-[#C2440F] to-[#D6531B] text-white shadow-[0_10px_24px_-10px_rgba(194,68,15,0.6)]'
-                        : 'border-transparent text-[#47526B] hover:translate-x-0.5 hover:border-[#EBE3D8] hover:bg-[#FAF6F0] hover:text-[#0A1428]'
+                        ? 'border-[#B23B0B] bg-gradient-to-r from-[#C2440F] via-[#D45019] to-[#E26832] text-white shadow-[0_12px_26px_-10px_rgba(194,68,15,0.62)] ring-1 ring-inset ring-white/20'
+                        : 'border-transparent text-[#47526B] hover:translate-x-0.5 hover:border-[#EAE0D4] hover:bg-gradient-to-r hover:from-[#FAF5EE] hover:to-[#FFF8F2] hover:text-[#0A1428]'
                     }`}
                   >
                     {active && !sliderCollapsed && (
-                      <span className="hidden lg:block absolute left-1 top-2 bottom-2 w-1 rounded-full bg-white/85" />
+                      <span className="hidden lg:block absolute left-1 top-2.5 bottom-2.5 w-1 rounded-full bg-white/90 shadow-xs" />
                     )}
-                    <Icon
-                      className={`h-4 w-4 shrink-0 transition-transform duration-200 group-hover:scale-110 ${
-                        active ? 'text-white' : 'text-[#C2440F]'
+                    <span
+                      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all duration-200 group-hover:scale-105 ${
+                        active
+                          ? 'bg-white/18 text-white'
+                          : 'bg-[#FFF5EE] border border-[#F2D7C4] text-[#C2440F] group-hover:bg-[#C2440F] group-hover:text-white group-hover:border-[#C2440F]'
                       }`}
-                    />
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </span>
                     <div
                       className={`min-w-0 flex-1 transition-all duration-200 ${
                         sliderCollapsed ? 'lg:hidden' : ''
@@ -396,20 +400,31 @@ export function App() {
                 </div>
               </div>
               <span
-                className={`h-2 w-2 rounded-full bg-[#157f5c] ring-2 ring-[#157f5c]/20 shrink-0 ${
+                className={`relative flex h-2.5 w-2.5 shrink-0 ${
                   sliderCollapsed ? 'lg:hidden' : ''
                 }`}
                 title="Active"
-              />
+              >
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#157f5c] opacity-55" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#157f5c]" />
+              </span>
             </div>
           </div>
         </aside>
 
-        {/* Main Workspace */}
-        <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:overflow-y-auto bg-[#FCFAF7]">
+        {/* Main Workspace — Subtle Warm Architectural Linen Canvas */}
+        <div
+          className="relative z-10 flex-1 flex flex-col min-w-0 lg:overflow-y-auto"
+          style={{
+            backgroundColor: '#FCFAF7',
+            backgroundImage:
+              'radial-gradient(at 100% 0%, rgba(194, 68, 15, 0.045) 0px, transparent 42%), radial-gradient(at 0% 100%, rgba(10, 20, 40, 0.03) 0px, transparent 40%), radial-gradient(rgba(10, 20, 40, 0.04) 1px, transparent 1px)',
+            backgroundSize: 'auto, auto, 24px 24px',
+          }}
+        >
           <header
-            className="sticky top-0 z-20 bg-[#FCFAF7]/92 backdrop-blur-md px-5 py-3 md:px-8"
-            style={{ borderBottom: '1px solid #EBE3D8' }}
+            className="sticky top-0 z-20 bg-[#FCFAF7]/85 backdrop-blur-xl px-5 py-3 md:px-8 shadow-[0_6px_24px_-20px_rgba(10,20,40,0.22)]"
+            style={{ borderBottom: '1px solid rgba(231, 221, 209, 0.85)' }}
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               {/* Store & Branch Promoted Cleanly to Top Header */}
