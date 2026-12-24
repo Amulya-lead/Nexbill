@@ -1,0 +1,73 @@
+{
+  "name": "nexbill-retail-os",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NexBill — Cloud-Connected, Offline-Capable Retail Operating System (POS, Inventory, GST, Payments & Local Store Gateway)",
+  "author": "NexBill Retail OS",
+  "main": "electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "admin:web": "vite --config admin-portal/vite.config.ts",
+    "store:api": "node server/store-api.cjs",
+    "build": "tsc --noEmit && vite build",
+    "admin:build": "tsc --noEmit && vite build --config admin-portal/vite.config.ts",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "desktop:start": "npm run build && electron .",
+    "admin:start": "npm run admin:build && electron electron/admin-main.cjs",
+    "desktop:dir": "npm run build && electron-builder --win --dir",
+    "desktop:dist": "npm run build && electron-builder --win zip",
+    "admin:dist": "npm run admin:build && electron-builder --config electron-builder.admin.json --win zip"
+  },
+  "dependencies": {
+    "@fontsource/fraunces": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/newsreader": "^5.3.1",
+    "@fontsource/plus-jakarta-sans": "^5.3.1",
+    "lucide-react": "^0.475.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.9",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "png-to-ico": "^3.0.2",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.1",
+    "vitest": "^3.0.7"
+  },
+  "build": {
+    "appId": "com.nexbill.retailos",
+    "productName": "NexBill Retail OS",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/main.cjs",
+      "electron/preload.cjs",
+      "build/icon.png",
+      "build/icon.ico"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  }
+}

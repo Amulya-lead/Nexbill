@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build outputs & packaged desktop binaries
+dist/
+dist-admin-site/
+release/
+release-admin/
+
+# Logs & local runtime artifacts
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

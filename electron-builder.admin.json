@@ -1,0 +1,27 @@
+{
+  "appId": "com.nexbill.adminportal",
+  "productName": "NexBill Admin Portal",
+  "extraMetadata": {
+    "main": "electron/admin-main.cjs"
+  },
+  "directories": {
+    "output": "release-admin",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist-admin-site/**/*",
+    "electron/admin-main.cjs",
+    "electron/preload.cjs",
+    "build/icon.png",
+    "build/icon.ico"
+  ],
+  "win": {
+    "icon": "build/icon.ico",
+    "target": [
+      {
+        "target": "zip",
+        "arch": ["x64"]
+      }
+    ]
+  }
+}

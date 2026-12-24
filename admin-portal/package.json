@@ -1,0 +1,12 @@
+{
+  "name": "nexbill-admin-portal",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Web Administration Portal for NexBill Retail OS — Create Stores, Branches & Issue Login Access",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 5174"
+  }
+}
