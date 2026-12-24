@@ -398,6 +398,14 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(login.ok).toBe(true);
     expect(login.employee?.name).toBe('Demo Operator');
 
+    const cashierLogin = authenticatePortalLogin(seeded, {
+      mode: 'PORTAL',
+      email: DEMO_CREDENTIALS.cashierUsername,
+      password: DEMO_CREDENTIALS.cashierPassword,
+    });
+    expect(cashierLogin.ok).toBe(true);
+    expect(cashierLogin.employee?.role).toBe('CASHIER');
+
     const demoItem = resolveProductByScan(login.state, '8901001');
     expect(demoItem?.name).toBe('Organic A2 Farm Milk 1L');
 

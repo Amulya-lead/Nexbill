@@ -301,7 +301,8 @@ export function authenticatePortalLogin(
     const emp = state.employees.find(
       (e) =>
         (e.email?.toLowerCase() === cleanEmail ||
-          (cleanEmail === 'demo' && e.email?.toLowerCase() === 'demo@nexbill.app')) &&
+          (cleanEmail === 'demo' && e.email?.toLowerCase() === 'demo@nexbill.app') ||
+          (cleanEmail === 'cashier' && e.email?.toLowerCase() === 'cashier@nexbill.app')) &&
         e.password === input.password,
     );
     if (!emp) {

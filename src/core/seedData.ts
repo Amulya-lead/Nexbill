@@ -3,6 +3,7 @@ import type { Branch, Employee, NexBillState, Product, StockLedgerEntry, Supplie
 export const DEMO_TENANT_ID = 'ten_demo_nexbill';
 export const DEMO_BRANCH_ID = 'br_demo_nexbill';
 export const DEMO_EMPLOYEE_ID = 'emp_demo_nexbill';
+export const DEMO_CASHIER_ID = 'emp_demo_cashier';
 export const DEMO_SUPPLIER_ID = 'sup_demo_nexbill';
 
 export const DEMO_CREDENTIALS = {
@@ -11,6 +12,11 @@ export const DEMO_CREDENTIALS = {
   password: 'demo123',
   shiftPin: '1111',
   branchCode: 'DEM1',
+  cashierUsername: 'cashier',
+  cashierEmail: 'cashier@nexbill.app',
+  cashierPassword: 'cashier123',
+  cashierPin: '2222',
+  managerApprovalPin: '1234',
 } as const;
 
 const DEMO_TENANT: Tenant = {
@@ -47,6 +53,22 @@ const DEMO_EMPLOYEE: Employee = {
   offlinePinAuthorized: true,
   shiftOpenedAt: '2026-12-23T09:00:00.000Z',
   openingFloatPaise: 500000,
+};
+
+const DEMO_CASHIER: Employee = {
+  id: DEMO_CASHIER_ID,
+  tenantId: DEMO_TENANT_ID,
+  branchId: DEMO_BRANCH_ID,
+  name: 'Demo Cashier',
+  email: DEMO_CREDENTIALS.cashierEmail,
+  password: DEMO_CREDENTIALS.cashierPassword,
+  shiftPin: DEMO_CREDENTIALS.cashierPin,
+  role: 'CASHIER',
+  shiftCode: 'SHF-DEM1-02',
+  maxDiscountPct: 5,
+  offlinePinAuthorized: true,
+  shiftOpenedAt: '2026-12-23T09:00:00.000Z',
+  openingFloatPaise: 300000,
 };
 
 const DEMO_SUPPLIER: Supplier = {
@@ -212,18 +234,32 @@ export function ensureDemoAccessSeeded(state: NexBillState): NexBillState {
   const hasDemoEmployee = state.employees.some(
     (e) => e.id === DEMO_EMPLOYEE_ID || e.email?.toLowerCase() === DEMO_CREDENTIALS.email,
   );
+  const hasDemoCashier = state.employees.some(
+    (e) => e.id === DEMO_CASHIER_ID || e.email?.toLowerCase() === DEMO_CREDENTIALS.cashierEmail,
+  );
   const hasDemoSupplier = state.suppliers.some((s) => s.id === DEMO_SUPPLIER_ID);
   const hasDemoProducts = state.products.some((p) => p.tenantId === DEMO_TENANT_ID);
 
-  if (hasDemoTenant && hasDemoBranch && hasDemoEmployee && hasDemoSupplier && hasDemoProducts) {
+  if (
+    hasDemoTenant &&
+    hasDemoBranch &&
+    hasDemoEmployee &&
+    hasDemoCashier &&
+    hasDemoSupplier &&
+    hasDemoProducts
+  ) {
     return state;
   }
+
+  let nextEmployees = state.employees;
+  if (!hasDemoEmployee) nextEmployees = [...nextEmployees, DEMO_EMPLOYEE];
+  if (!hasDemoCashier) nextEmployees = [...nextEmployees, DEMO_CASHIER];
 
   return {
     ...state,
     tenants: hasDemoTenant ? state.tenants : [...state.tenants, DEMO_TENANT],
     branches: hasDemoBranch ? state.branches : [...state.branches, DEMO_BRANCH],
-    employees: hasDemoEmployee ? state.employees : [...state.employees, DEMO_EMPLOYEE],
+    employees: nextEmployees,
     suppliers: hasDemoSupplier ? state.suppliers : [...state.suppliers, DEMO_SUPPLIER],
     products: hasDemoProducts ? state.products : [...state.products, ...DEMO_PRODUCTS],
     stockLedger: hasDemoProducts ? state.stockLedger : [...state.stockLedger, ...DEMO_LEDGER],

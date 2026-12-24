@@ -464,6 +464,37 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     Enter Admin Portal
                   </button>
                 </form>
+
+                <div className="rounded-lg border border-[#e6dcd2] bg-[#FAF8F5] px-4 py-3 text-xs space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#0D1520]">Demo Admin Credentials</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginEmail(state.platformAdmin?.email ?? 'superadmin@nexbill.app');
+                        setLoginPassword(state.platformAdmin?.password ?? 'NexAdmin@2026');
+                        setAuthError(null);
+                      }}
+                      className="rounded border border-[#B84A24]/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#B84A24] hover:bg-[#B84A24] hover:text-white transition-colors cursor-pointer"
+                    >
+                      Fill Admin Credentials
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num text-[11px] text-[#4E5968]">
+                    <span>
+                      Email:{' '}
+                      <strong className="text-[#0D1520]">
+                        {state.platformAdmin?.email ?? 'superadmin@nexbill.app'}
+                      </strong>
+                    </span>
+                    <span>
+                      Pass:{' '}
+                      <strong className="text-[#0D1520]">
+                        {state.platformAdmin?.password ?? 'NexAdmin@2026'}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

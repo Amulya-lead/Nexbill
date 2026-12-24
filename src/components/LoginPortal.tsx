@@ -372,7 +372,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
 
               <div className="rounded-lg border border-[#e6dcd2] bg-[#FAF8F5] px-4 py-3 text-xs space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#0D1520]">Demo Store Access</span>
+                  <span className="font-semibold text-[#0D1520]">Demo Store Credentials</span>
                   <button
                     type="button"
                     onClick={() => void handleUseDemoAccount(true)}
@@ -382,16 +382,29 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
                     Enter Demo POS →
                   </button>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num text-[11px] text-[#4E5968]">
-                  <span>
-                    User: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.username}</strong>
-                  </span>
-                  <span>
-                    Pass: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.password}</strong>
-                  </span>
-                  <span>
-                    Counter PIN: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.shiftPin}</strong>
-                  </span>
+                <div className="space-y-1 font-mono-num text-[11px] text-[#4E5968]">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span>
+                      Owner: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.username}</strong>
+                    </span>
+                    <span>
+                      Pass: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.password}</strong>
+                    </span>
+                    <span>
+                      PIN: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.shiftPin}</strong>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span>
+                      Cashier: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.cashierUsername}</strong>
+                    </span>
+                    <span>
+                      Pass: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.cashierPassword}</strong>
+                    </span>
+                    <span>
+                      PIN: <strong className="text-[#0D1520]">{DEMO_CREDENTIALS.cashierPin}</strong>
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
