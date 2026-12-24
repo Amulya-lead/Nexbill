@@ -1,15 +1,19 @@
 import { computeAuthoritativeCartTotals, formatINR } from './money';
+import { generateProductImage } from './productArt';
 import type {
   ApprovalRequest,
   AuditEvent,
   Branch,
   CartItem,
+  DamagedStockReport,
   Employee,
   NexBillState,
   PaymentMethod,
   Product,
   PurchaseOrder,
+  RefundApplication,
   ReturnRecord,
+  RiskAlert,
   SaleInvoice,
   StockLedgerEntry,
   Supplier,
@@ -297,12 +301,12 @@ export function authenticatePortalLogin(
   }
 
   if (input.mode === 'PORTAL') {
-    const cleanEmail = (input.email ?? '').trim().toLowerCase();
+    const cleanId = (input.email ?? '').trim().toLowerCase();
     const emp = state.employees.find(
       (e) =>
-        (e.email?.toLowerCase() === cleanEmail ||
-          (cleanEmail === 'demo' && e.email?.toLowerCase() === 'demo@nexbill.app') ||
-          (cleanEmail === 'cashier' && e.email?.toLowerCase() === 'cashier@nexbill.app')) &&
+        Boolean(cleanId) &&
+        (e.email?.trim().toLowerCase() === cleanId ||
+          (Boolean(e.password) && e.name.trim().toLowerCase() === cleanId)) &&
         e.password === input.password,
     );
     if (!emp) {
@@ -380,37 +384,45 @@ export function addProduct(
   state: NexBillState,
   input: {
     name: string;
-    sku: string;
+    sku?: string;
     barcode: string;
     category: Product['category'];
-    unit: string;
-    hsnCode: string;
-    gstRatePct: 0 | 5 | 12 | 18;
-    mrpPaise: number;
+    unit?: string;
+    hsnCode?: string;
+    gstRatePct?: 0 | 5 | 12 | 18;
+    mrpPaise?: number;
     sellingPricePaise: number;
-    costPricePaise: number;
+    costPricePaise?: number;
     stockQty: number;
-    reorderLevel: number;
-    batchNo: string;
-    expiryDate: string;
+    reorderLevel?: number;
+    batchNo?: string;
+    expiryDate?: string;
     supplierId?: string;
+    imageUrl?: string;
   },
 ): { ok: boolean; error?: string; product?: Product; state: NexBillState } {
-  if (!input.name.trim() || !input.sku.trim() || !input.barcode.trim()) {
-    return { ok: false, error: 'Product name, SKU, and barcode are required.', state };
+  const cleanName = input.name.trim();
+  const cleanBarcode = input.barcode.trim();
+  if (!cleanName || !cleanBarcode) {
+    return { ok: false, error: 'Product name and barcode are required.', state };
   }
-  if (input.sellingPricePaise <= 0 || input.mrpPaise <= 0) {
-    return { ok: false, error: 'MRP and selling price must be greater than zero.', state };
+  const cleanSku =
+    input.sku?.trim().toUpperCase() ||
+    `NB-${cleanBarcode.replace(/[^A-Z0-9]/gi, '').slice(-6).toUpperCase() || Date.now().toString(36).slice(-4).toUpperCase()}`;
+  const safeSell = Math.trunc(input.sellingPricePaise);
+  const safeMrp = Math.trunc(input.mrpPaise ?? safeSell);
+  if (safeSell <= 0 || safeMrp <= 0) {
+    return { ok: false, error: 'Selling price must be greater than zero.', state };
   }
   const dup = state.products.some(
     (p) =>
       p.tenantId === state.activeTenantId &&
       p.branchId === state.activeBranchId &&
-      (p.barcode.toLowerCase() === input.barcode.trim().toLowerCase() ||
-        p.sku.toLowerCase() === input.sku.trim().toLowerCase()),
+      (p.barcode.toLowerCase() === cleanBarcode.toLowerCase() ||
+        (Boolean(input.sku?.trim()) && p.sku.toLowerCase() === cleanSku.toLowerCase())),
   );
   if (dup) {
-    return { ok: false, error: 'A product with this SKU or barcode already exists in this branch.', state };
+    return { ok: false, error: 'An item with this barcode already exists in this branch.', state };
   }
 
   const ts = nowIso();
@@ -420,22 +432,23 @@ export function addProduct(
     id: productId,
     tenantId: state.activeTenantId,
     branchId: state.activeBranchId,
-    sku: input.sku.trim().toUpperCase(),
-    barcode: input.barcode.trim(),
-    name: input.name.trim(),
+    sku: cleanSku,
+    barcode: cleanBarcode,
+    name: cleanName,
     category: input.category,
-    unit: input.unit.trim() || 'Unit',
-    hsnCode: input.hsnCode.trim() || '0000',
-    gstRatePct: input.gstRatePct,
-    mrpPaise: Math.trunc(input.mrpPaise),
-    sellingPricePaise: Math.trunc(input.sellingPricePaise),
-    costPricePaise: Math.max(0, Math.trunc(input.costPricePaise)),
+    unit: input.unit?.trim() || 'Unit',
+    hsnCode: input.hsnCode?.trim() || '2106',
+    gstRatePct: input.gstRatePct ?? 5,
+    mrpPaise: Math.max(safeSell, safeMrp),
+    sellingPricePaise: safeSell,
+    costPricePaise: Math.max(0, Math.trunc(input.costPricePaise ?? Math.round(safeSell * 0.78))),
     priceVersion: 1,
     stockQty: initialQty,
-    reorderLevel: Math.max(0, Math.trunc(input.reorderLevel)),
-    batchNo: input.batchNo.trim() || 'BATCH-01',
+    reorderLevel: Math.max(0, Math.trunc(input.reorderLevel ?? 5)),
+    batchNo: input.batchNo?.trim() || 'CURRENT',
     expiryDate: input.expiryDate || '2027-12-31',
     supplierId: input.supplierId ?? '',
+    imageUrl: input.imageUrl?.trim() || generateProductImage(cleanName, input.category),
   };
 
   const actorName = getActiveEmployeeName(state);
@@ -480,6 +493,8 @@ export function adjustProductStockAndPrice(
     productId: string;
     stockDelta: number;
     newSellingPricePaise?: number;
+    newMrpPaise?: number;
+    newGstRatePct?: 0 | 5 | 12 | 18;
     reason?: string;
   },
 ): { ok: boolean; error?: string; state: NexBillState } {
@@ -500,7 +515,19 @@ export function adjustProductStockAndPrice(
     input.newSellingPricePaise !== undefined && input.newSellingPricePaise > 0
       ? Math.trunc(input.newSellingPricePaise)
       : product.sellingPricePaise;
-  const priceChanged = nextPrice !== product.sellingPricePaise;
+  const nextMrp =
+    input.newMrpPaise !== undefined && input.newMrpPaise > 0
+      ? Math.max(nextPrice, Math.trunc(input.newMrpPaise))
+      : Math.max(product.mrpPaise, nextPrice);
+  const nextGst = input.newGstRatePct !== undefined ? input.newGstRatePct : product.gstRatePct;
+  const priceChanged =
+    nextPrice !== product.sellingPricePaise ||
+    nextMrp !== product.mrpPaise ||
+    nextGst !== product.gstRatePct;
+  const priceDropPct =
+    nextPrice < product.sellingPricePaise && product.sellingPricePaise > 0
+      ? Math.round(((product.sellingPricePaise - nextPrice) / product.sellingPricePaise) * 100)
+      : 0;
 
   const ts = nowIso();
   const actorName = getActiveEmployeeName(state);
@@ -511,6 +538,8 @@ export function adjustProductStockAndPrice(
           ...p,
           stockQty: nextQty,
           sellingPricePaise: nextPrice,
+          mrpPaise: nextMrp,
+          gstRatePct: nextGst,
           priceVersion: priceChanged ? p.priceVersion + 1 : p.priceVersion,
         }
       : p,
@@ -534,13 +563,44 @@ export function adjustProductStockAndPrice(
         }
       : null;
 
+  const nextAlerts = [...state.riskAlerts];
+  if (input.stockDelta < 0) {
+    const absRemoved = Math.abs(Math.trunc(input.stockDelta));
+    nextAlerts.unshift({
+      id: `rsk_stk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      tenantId: state.activeTenantId,
+      branchId: state.activeBranchId,
+      severity: absRemoved >= 10 ? 'HIGH' : 'MEDIUM',
+      category: 'STOCK_REDUCTION_ALERT',
+      title: `Stock Removed: ${product.name} (-${absRemoved} unit${absRemoved === 1 ? '' : 's'})`,
+      detail: `${actorName} manually reduced ${product.name} (${product.sku}) from ${product.stockQty} to ${nextQty}. Reason: ${input.reason?.trim() || 'Manual adjustment'}.`,
+      actorName,
+      status: 'OPEN',
+      createdAt: ts,
+    });
+  }
+  if (priceDropPct >= 20) {
+    nextAlerts.unshift({
+      id: `rsk_prc_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      tenantId: state.activeTenantId,
+      branchId: state.activeBranchId,
+      severity: 'HIGH',
+      category: 'MANUAL_PRICE_OVERRIDE',
+      title: `Sharp Price Drop on ${product.name} (-${priceDropPct}%)`,
+      detail: `${actorName} reduced price from ${formatINR(product.sellingPricePaise)} to ${formatINR(nextPrice)}.`,
+      actorName,
+      status: 'OPEN',
+      createdAt: ts,
+    });
+  }
+
   const audit: AuditEvent = {
     id: `aud_adj_${Date.now()}`,
     tenantId: state.activeTenantId,
     branchId: state.activeBranchId,
     actorName,
     actorRole: state.activeRole,
-    action: 'INVENTORY_ADJUSTED',
+    action: input.stockDelta < 0 ? 'STOCK_REMOVED_ADJUSTMENT' : 'INVENTORY_ADJUSTED',
     entityRef: product.sku,
     detail: `Updated ${product.name}: stock ${product.stockQty} → ${nextQty}${priceChanged ? `, price ${formatINR(product.sellingPricePaise)} → ${formatINR(nextPrice)}` : ''}.`,
     integrityHash: pseudoHash(`${product.sku}:${nextQty}:${nextPrice}:${ts}`),
@@ -553,8 +613,266 @@ export function adjustProductStockAndPrice(
       ...state,
       products: updatedProducts,
       stockLedger: ledgerEntry ? [ledgerEntry, ...state.stockLedger] : state.stockLedger,
+      riskAlerts: nextAlerts,
       auditEvents: [audit, ...state.auditEvents],
     },
+  };
+}
+
+export function deleteProduct(
+  state: NexBillState,
+  productId: string,
+  reason?: string,
+): { ok: boolean; error?: string; state: NexBillState } {
+  const product = state.products.find(
+    (p) =>
+      p.id === productId &&
+      p.tenantId === state.activeTenantId &&
+      p.branchId === state.activeBranchId,
+  );
+  if (!product) {
+    return { ok: false, error: 'Product not found in active branch.', state };
+  }
+
+  const ts = nowIso();
+  const actorName = getActiveEmployeeName(state);
+  const remainingProducts = state.products.filter((p) => p.id !== productId);
+
+  const ledgerEntry: StockLedgerEntry | null =
+    product.stockQty > 0
+      ? {
+          id: `stk_del_${Date.now()}`,
+          tenantId: state.activeTenantId,
+          branchId: state.activeBranchId,
+          productId: product.id,
+          sku: product.sku,
+          productName: product.name,
+          deltaQty: -product.stockQty,
+          balanceAfter: 0,
+          reason: 'SHRINKAGE_ADJUSTMENT',
+          referenceId: 'PRODUCT-DELETED',
+          actorName,
+          createdAt: ts,
+        }
+      : null;
+
+  const deletionAlert: RiskAlert = {
+    id: `rsk_del_prod_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    tenantId: state.activeTenantId,
+    branchId: state.activeBranchId,
+    severity: 'HIGH',
+    category: 'DELETION_REPORTED',
+    title: `Product Deleted: ${product.name}`,
+    detail: `${actorName} (${state.activeRole}) permanently removed ${product.name} (${product.barcode}, ${product.stockQty} unit(s) @ ${formatINR(product.sellingPricePaise)}). ${reason?.trim() ? `Note: ${reason.trim()}` : ''}`.trim(),
+    actorName,
+    status: 'OPEN',
+    createdAt: ts,
+  };
+
+  const deletionAudit: AuditEvent = {
+    id: `aud_del_prod_${Date.now()}`,
+    tenantId: state.activeTenantId,
+    branchId: state.activeBranchId,
+    actorName,
+    actorRole: state.activeRole,
+    action: 'PRODUCT_DELETED',
+    entityRef: product.barcode || product.sku,
+    detail: `DELETED product "${product.name}" (SKU ${product.sku}, stock ${product.stockQty}, price ${formatINR(product.sellingPricePaise)}) by ${actorName}.`,
+    integrityHash: pseudoHash(`del:${product.id}:${product.stockQty}:${ts}`),
+    createdAt: ts,
+  };
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      products: remainingProducts,
+      stockLedger: ledgerEntry ? [ledgerEntry, ...state.stockLedger] : state.stockLedger,
+      riskAlerts: [deletionAlert, ...state.riskAlerts],
+      auditEvents: [deletionAudit, ...state.auditEvents],
+    },
+  };
+}
+
+export function reportDamagedStock(
+  state: NexBillState,
+  input: {
+    productId: string;
+    qtyDamaged: number;
+    reason: string;
+  },
+): { ok: boolean; error?: string; report?: DamagedStockReport; state: NexBillState } {
+  const product = state.products.find(
+    (p) =>
+      p.id === input.productId &&
+      p.tenantId === state.activeTenantId &&
+      p.branchId === state.activeBranchId,
+  );
+  if (!product) {
+    return { ok: false, error: 'Product not found in active branch.', state };
+  }
+  const qty = Math.trunc(input.qtyDamaged || 0);
+  if (qty <= 0) {
+    return { ok: false, error: 'Damaged quantity must be at least 1.', state };
+  }
+  if (qty > product.stockQty) {
+    return {
+      ok: false,
+      error: `Cannot mark ${qty} damaged — only ${product.stockQty} unit(s) of ${product.name} in stock.`,
+      state,
+    };
+  }
+  const reason = input.reason.trim() || 'Damaged / expired on shelf';
+  const ts = nowIso();
+  const actorName = getActiveEmployeeName(state);
+  const nextQty = product.stockQty - qty;
+  const lossValuePaise = qty * product.sellingPricePaise;
+
+  const updatedProducts = state.products.map((p) =>
+    p.id === product.id ? { ...p, stockQty: nextQty } : p,
+  );
+
+  const report: DamagedStockReport = {
+    id: `dmg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    tenantId: state.activeTenantId,
+    branchId: state.activeBranchId,
+    productId: product.id,
+    sku: product.sku,
+    barcode: product.barcode,
+    productName: product.name,
+    qtyDamaged: qty,
+    unitSellingPaise: product.sellingPricePaise,
+    lossValuePaise,
+    reason,
+    reportedBy: actorName,
+    createdAt: ts,
+  };
+
+  const ledgerEntry: StockLedgerEntry = {
+    id: `stk_dmg_${Date.now()}`,
+    tenantId: state.activeTenantId,
+    branchId: state.activeBranchId,
+    productId: product.id,
+    sku: product.sku,
+    productName: product.name,
+    deltaQty: -qty,
+    balanceAfter: nextQty,
+    reason: 'SHRINKAGE_ADJUSTMENT',
+    referenceId: `DAMAGED: ${reason}`,
+    actorName,
+    createdAt: ts,
+  };
+
+  const dmgAlert: RiskAlert = {
+    id: `rsk_dmg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    tenantId: state.activeTenantId,
+    branchId: state.activeBranchId,
+    severity: qty >= 10 || lossValuePaise >= 50000 ? 'HIGH' : 'MEDIUM',
+    category: 'DAMAGED_STOCK_REPORTED',
+    title: `Damaged Stock Reported: ${qty} × ${product.name}`,
+    detail: `${actorName} marked ${qty} unit(s) of ${product.name} (${formatINR(lossValuePaise)} value) as damaged. Reason: ${reason}. Remaining stock: ${nextQty}.`,
+    actorName,
+    status: 'OPEN',
+    createdAt: ts,
+  };
+
+  const dmgAudit: AuditEvent = {
+    id: `aud_dmg_${Date.now()}`,
+    tenantId: state.activeTenantId,
+    branchId: state.activeBranchId,
+    actorName,
+    actorRole: state.activeRole,
+    action: 'DAMAGED_STOCK_REPORTED',
+    entityRef: product.barcode || product.sku,
+    detail: `Reported ${qty} damaged ${product.name} (${formatINR(lossValuePaise)}). Reason: ${reason}. Stock ${product.stockQty} → ${nextQty}.`,
+    integrityHash: pseudoHash(`dmg:${product.id}:${qty}:${ts}`),
+    createdAt: ts,
+  };
+
+  return {
+    ok: true,
+    report,
+    state: {
+      ...state,
+      products: updatedProducts,
+      stockLedger: [ledgerEntry, ...state.stockLedger],
+      damagedReports: [report, ...(state.damagedReports ?? [])],
+      riskAlerts: [dmgAlert, ...state.riskAlerts],
+      auditEvents: [dmgAudit, ...state.auditEvents],
+    },
+  };
+}
+
+export function recordBillingMalpracticeOrCancellation(
+  state: NexBillState,
+  input: {
+    kind: 'ORDER_CLEARED' | 'ITEM_REMOVED' | 'FAILED_PIN' | 'FAILED_LOGIN';
+    summary: string;
+    detail: string;
+    valuePaise?: number;
+  },
+): NexBillState {
+  const ts = nowIso();
+  const actorName = getActiveEmployeeName(state);
+  const branchId = state.activeBranchId || state.branches[0]?.id || 'UNSPECIFIED';
+  const tenantId = state.activeTenantId || state.tenants[0]?.id || 'UNSPECIFIED';
+
+  const actionMap: Record<typeof input.kind, string> = {
+    ORDER_CLEARED: 'ACTIVE_ORDER_CLEARED_DELETED',
+    ITEM_REMOVED: 'CART_ITEM_REMOVED',
+    FAILED_PIN: 'FAILED_MANAGER_PIN_ATTEMPT',
+    FAILED_LOGIN: 'FAILED_SIGN_IN_ATTEMPT',
+  };
+
+  const audit: AuditEvent = {
+    id: `aud_mal_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    tenantId,
+    branchId,
+    actorName,
+    actorRole: state.activeRole,
+    action: actionMap[input.kind],
+    entityRef: state.activeCounterId || 'COUNTER',
+    detail: input.detail,
+    integrityHash: pseudoHash(`${input.kind}:${input.detail}:${ts}`),
+    createdAt: ts,
+  };
+
+  const recentSameKind = state.auditEvents.filter(
+    (a) => a.tenantId === tenantId && a.action === actionMap[input.kind],
+  ).length;
+
+  const shouldFlagAlert =
+    input.kind === 'FAILED_PIN' ||
+    input.kind === 'FAILED_LOGIN' ||
+    (input.kind === 'ORDER_CLEARED' && (input.valuePaise ?? 0) > 0) ||
+    (input.kind === 'ITEM_REMOVED' && recentSameKind >= 1);
+
+  const nextAlerts = [...state.riskAlerts];
+  if (shouldFlagAlert) {
+    const category: RiskAlert['category'] =
+      input.kind === 'FAILED_PIN' || input.kind === 'FAILED_LOGIN'
+        ? 'FAILED_PIN_ATTEMPTS'
+        : input.kind === 'ORDER_CLEARED'
+          ? 'DELETION_REPORTED'
+          : 'REPEATED_CANCELLATION';
+    nextAlerts.unshift({
+      id: `rsk_mal_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      tenantId,
+      branchId,
+      severity: input.kind === 'ORDER_CLEARED' || input.kind === 'FAILED_PIN' ? 'HIGH' : 'MEDIUM',
+      category,
+      title: input.summary,
+      detail: `${input.detail} (Actor: ${actorName}, Counter: ${state.activeCounterId || 'N/A'})`,
+      actorName,
+      status: 'OPEN',
+      createdAt: ts,
+    });
+  }
+
+  return {
+    ...state,
+    riskAlerts: nextAlerts,
+    auditEvents: [audit, ...state.auditEvents],
   };
 }
 
@@ -651,11 +969,9 @@ export function commitCheckout(state: NexBillState, payload: CheckoutPayload): C
 
   const counterId = payload.counterId ?? state.activeCounterId;
   const actorName = getActiveEmployeeName(state);
-  const actorEmployee =
-    state.employees.find((e) => e.id === state.activeEmployeeId) ??
-    state.employees.find((e) => e.tenantId === state.activeTenantId && e.role === state.activeRole);
 
   const verifiedCartItems: CartItem[] = [];
+  const editedRateNotes: string[] = [];
   for (const item of payload.items) {
     const product = state.products.find(
       (p) =>
@@ -693,28 +1009,24 @@ export function commitCheckout(state: NexBillState, payload: CheckoutPayload): C
         },
       };
     }
+    const effectiveUnitPricePaise =
+      item.priceEdited && item.unitPricePaise > 0
+        ? Math.trunc(item.unitPricePaise)
+        : product.sellingPricePaise;
+    if (item.priceEdited && effectiveUnitPricePaise < Math.round(product.sellingPricePaise * 0.8)) {
+      editedRateNotes.push(
+        `${product.name}: ${formatINR(product.sellingPricePaise)} → ${formatINR(effectiveUnitPricePaise)}`,
+      );
+    }
     verifiedCartItems.push({
       ...item,
-      unitPricePaise: product.sellingPricePaise,
-      gstRatePct: product.gstRatePct,
+      unitPricePaise: effectiveUnitPricePaise,
+      gstRatePct: item.gstEdited ? item.gstRatePct : product.gstRatePct,
       priceVersion: product.priceVersion,
     });
   }
 
   const totals = computeAuthoritativeCartTotals(verifiedCartItems);
-
-  const roleDiscountCap =
-    state.activeRole === 'MANAGER' || state.activeRole === 'OWNER' || state.activeRole === 'SUPER_ADMIN'
-      ? 35
-      : actorEmployee?.maxDiscountPct ?? 5;
-
-  if (totals.maxDiscountPctApplied > roleDiscountCap && !payload.managerApprovedOfflinePin) {
-    return {
-      ok: false,
-      error: `Discount of ${totals.maxDiscountPctApplied}% exceeds ${state.activeRole} limit (${roleDiscountCap}%). Manager PIN approval required.`,
-      state,
-    };
-  }
 
   if (payload.paymentMethod === 'CASH') {
     const tendered = payload.cashTenderedPaise ?? totals.grandTotalPaise;
@@ -783,7 +1095,11 @@ export function commitCheckout(state: NexBillState, payload: CheckoutPayload): C
     counterId,
     invoiceNumber,
     idempotencyKey: payload.idempotencyKey,
-    cashierId: actorEmployee?.id ?? 'emp_active',
+    cashierId:
+      state.activeEmployeeId ||
+      state.employees.find((e) => e.tenantId === state.activeTenantId && e.role === state.activeRole)
+        ?.id ||
+      'emp_active',
     cashierName: actorName,
     customerPhone: payload.customerPhone?.trim() || undefined,
     lines: totals.lines,
@@ -872,6 +1188,21 @@ export function commitCheckout(state: NexBillState, payload: CheckoutPayload): C
     integrityHash: pseudoHash(`${invoiceNumber}:${totals.grandTotalPaise}:${ts}`),
     createdAt: ts,
   };
+
+  if (editedRateNotes.length > 0) {
+    newRiskAlerts.unshift({
+      id: `rsk_${Date.now()}_rate_${nextSeq}`,
+      tenantId: state.activeTenantId,
+      branchId: state.activeBranchId,
+      severity: 'HIGH',
+      category: 'MANUAL_PRICE_OVERRIDE',
+      title: `Sharp Price Override on ${invoiceNumber}`,
+      detail: `Rate reduced sharply during checkout: ${editedRateNotes.join('; ')}.`,
+      actorName: counterId,
+      status: 'OPEN',
+      createdAt: ts,
+    });
+  }
 
   return {
     ok: true,
@@ -1121,6 +1452,26 @@ export function processReturnReversal(
     createdAt: ts,
   };
 
+  const todayIsoDate = ts.slice(0, 10);
+  const priorReturnsToday = state.returns.filter(
+    (r) => r.tenantId === state.activeTenantId && r.createdAt.slice(0, 10) === todayIsoDate,
+  ).length;
+  const nextAlerts = [...state.riskAlerts];
+  if (totalRefundPaise >= 50000 || priorReturnsToday >= 1) {
+    nextAlerts.unshift({
+      id: `rsk_ret_${Date.now()}`,
+      tenantId: state.activeTenantId,
+      branchId: invoice.branchId,
+      severity: 'HIGH',
+      category: 'REFUND_SPIKE',
+      title: `Refund Anomaly Reviewed: ${invoice.invoiceNumber}`,
+      detail: `${actorName} issued refund ${formatINR(totalRefundPaise)} (${priorReturnsToday + 1} refund(s) today on ${invoice.invoiceNumber}). Reason: ${returnRecord.reason}.`,
+      actorName,
+      status: 'OPEN',
+      createdAt: ts,
+    });
+  }
+
   return {
     ok: true,
     returnRecord,
@@ -1131,6 +1482,223 @@ export function processReturnReversal(
       stockLedger: [...restockLedger, ...state.stockLedger],
       returns: [returnRecord, ...state.returns],
       syncOutbox: [outboxEvent, ...state.syncOutbox],
+      riskAlerts: nextAlerts,
+      auditEvents: [audit, ...state.auditEvents],
+    },
+  };
+}
+
+export function submitRefundApplication(
+  state: NexBillState,
+  payload: {
+    saleId: string;
+    itemsToReturn: Array<{ productId: string; qty: number }>;
+    reason: string;
+    customerNote?: string;
+    proofImageUrl?: string;
+  },
+): {
+  ok: boolean;
+  error?: string;
+  application?: RefundApplication;
+  state: NexBillState;
+} {
+  const invoice = state.invoices.find(
+    (inv) => inv.id === payload.saleId && inv.tenantId === state.activeTenantId,
+  );
+  if (!invoice) {
+    return { ok: false, error: 'Original customer bill was not found.', state };
+  }
+
+  const pendingAppsForSale = (state.refundApplications ?? []).filter(
+    (a) => a.saleId === invoice.id && a.status === 'PENDING_REVIEW',
+  );
+
+  const items: RefundApplication['items'] = [];
+  let requestedRefundPaise = 0;
+
+  for (const reqItem of payload.itemsToReturn) {
+    if (reqItem.qty <= 0) continue;
+    const origLine = invoice.lines.find((l) => l.productId === reqItem.productId);
+    if (!origLine) {
+      return { ok: false, error: 'Item does not belong to selected bill.', state };
+    }
+    const alreadyReturned = invoice.returnedQtyByProduct[reqItem.productId] ?? 0;
+    const alreadyPending = pendingAppsForSale.reduce(
+      (sum, app) =>
+        sum + (app.items.find((i) => i.productId === reqItem.productId)?.qty ?? 0),
+      0,
+    );
+    const eligible = origLine.qty - alreadyReturned - alreadyPending;
+    if (reqItem.qty > eligible) {
+      return {
+        ok: false,
+        error: `Only ${eligible} unit(s) of ${origLine.name} remain eligible for refund.`,
+        state,
+      };
+    }
+
+    const perUnitPaise = Math.round(origLine.lineTotalPaise / origLine.qty);
+    const refundPaise = perUnitPaise * reqItem.qty;
+    requestedRefundPaise += refundPaise;
+    items.push({
+      productId: origLine.productId,
+      sku: origLine.sku,
+      name: origLine.name,
+      qty: reqItem.qty,
+      refundPaise,
+    });
+  }
+
+  if (!items.length || requestedRefundPaise <= 0) {
+    return { ok: false, error: 'Select at least one item quantity to apply for refund.', state };
+  }
+
+  const reason = payload.reason.trim();
+  if (!reason) {
+    return { ok: false, error: 'Please specify a reason for the refund application.', state };
+  }
+
+  const ts = nowIso();
+  const actorName = getActiveEmployeeName(state);
+  const application: RefundApplication = {
+    id: `rfa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    tenantId: state.activeTenantId,
+    branchId: invoice.branchId,
+    saleId: invoice.id,
+    invoiceNumber: invoice.invoiceNumber,
+    items,
+    requestedRefundPaise,
+    reason,
+    customerNote: payload.customerNote?.trim() || undefined,
+    proofImageUrl: payload.proofImageUrl || undefined,
+    status: 'PENDING_REVIEW',
+    createdAt: ts,
+  };
+
+  const audit: AuditEvent = {
+    id: `aud_rfa_${Date.now()}`,
+    tenantId: state.activeTenantId,
+    branchId: invoice.branchId,
+    actorName,
+    actorRole: state.activeRole,
+    action: 'REFUND_APPLICATION_SUBMITTED',
+    entityRef: invoice.invoiceNumber,
+    detail: `Submitted refund application ${application.id} for ${formatINR(requestedRefundPaise)} (${items.map((i) => `${i.qty}× ${i.name}`).join(', ')}). Proof attached: ${payload.proofImageUrl ? 'Yes' : 'No'}.`,
+    integrityHash: pseudoHash(`${application.id}:${requestedRefundPaise}:${ts}`),
+    createdAt: ts,
+  };
+
+  return {
+    ok: true,
+    application,
+    state: {
+      ...state,
+      refundApplications: [application, ...(state.refundApplications ?? [])],
+      auditEvents: [audit, ...state.auditEvents],
+    },
+  };
+}
+
+export function decideRefundApplication(
+  state: NexBillState,
+  payload: {
+    applicationId: string;
+    decision: 'ACCEPTED' | 'REJECTED';
+    legitimacyCheckNote: string;
+  },
+): { ok: boolean; error?: string; state: NexBillState } {
+  const apps = state.refundApplications ?? [];
+  const target = apps.find(
+    (a) => a.id === payload.applicationId && a.tenantId === state.activeTenantId,
+  );
+  if (!target) {
+    return { ok: false, error: 'Refund application not found.', state };
+  }
+  if (target.status !== 'PENDING_REVIEW') {
+    return { ok: false, error: 'Refund application has already been processed.', state };
+  }
+
+  const ts = nowIso();
+  const actorName = getActiveEmployeeName(state);
+  const checkNote =
+    payload.legitimacyCheckNote.trim() ||
+    (payload.decision === 'ACCEPTED'
+      ? 'Verified bill match & photo proof as legitimate.'
+      : 'Rejected after legitimacy verification.');
+
+  if (payload.decision === 'ACCEPTED') {
+    const rev = processReturnReversal(state, {
+      saleId: target.saleId,
+      itemsToReturn: target.items.map((i) => ({ productId: i.productId, qty: i.qty })),
+      reason: `${target.reason} (${checkNote})`,
+    });
+    if (!rev.ok) {
+      return { ok: false, error: rev.error ?? 'Could not process return reversal.', state };
+    }
+    const updatedApps = (rev.state.refundApplications ?? []).map((a) =>
+      a.id === target.id
+        ? {
+            ...a,
+            status: 'ACCEPTED' as const,
+            legitimacyCheckNote: checkNote,
+            reviewedAt: ts,
+          }
+        : a,
+    );
+    return {
+      ok: true,
+      state: {
+        ...rev.state,
+        refundApplications: updatedApps,
+      },
+    };
+  }
+
+  // REJECTED as illegitimate
+  const updatedApps = apps.map((a) =>
+    a.id === target.id
+      ? {
+          ...a,
+          status: 'REJECTED' as const,
+          legitimacyCheckNote: checkNote,
+          reviewedAt: ts,
+        }
+      : a,
+  );
+
+  const rejectAlert: RiskAlert = {
+    id: `rsk_rfa_rej_${Date.now()}`,
+    tenantId: state.activeTenantId,
+    branchId: target.branchId,
+    severity: 'MEDIUM',
+    category: 'REFUND_SPIKE',
+    title: `Illegitimate Refund Rejected: ${target.invoiceNumber}`,
+    detail: `Rejected refund claim of ${formatINR(target.requestedRefundPaise)} on ${target.invoiceNumber}. Reason: ${checkNote}.`,
+    actorName,
+    status: 'OPEN',
+    createdAt: ts,
+  };
+
+  const audit: AuditEvent = {
+    id: `aud_rfa_rej_${Date.now()}`,
+    tenantId: state.activeTenantId,
+    branchId: target.branchId,
+    actorName,
+    actorRole: state.activeRole,
+    action: 'REFUND_APPLICATION_REJECTED',
+    entityRef: target.invoiceNumber,
+    detail: `Rejected refund claim (${formatINR(target.requestedRefundPaise)}): ${checkNote}.`,
+    integrityHash: pseudoHash(`${target.id}:REJECTED:${ts}`),
+    createdAt: ts,
+  };
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      refundApplications: updatedApps,
+      riskAlerts: [rejectAlert, ...state.riskAlerts],
       auditEvents: [audit, ...state.auditEvents],
     },
   };
@@ -1438,12 +2006,44 @@ export function adminRevokeEmployee(
   state: NexBillState,
   employeeId: string,
 ): { ok: boolean; error?: string; state: NexBillState } {
-  if (!state.employees.some((e) => e.id === employeeId)) {
+  const emp = state.employees.find((e) => e.id === employeeId);
+  if (!emp) {
     return { ok: false, error: 'Staff account not found.', state };
   }
+  const ts = nowIso();
+  const storeName = state.tenants.find((t) => t.id === emp.tenantId)?.name ?? 'Store';
+  const branchName = state.branches.find((b) => b.id === emp.branchId)?.name ?? 'Branch';
+  const actorName = state.platformAdmin?.name ?? 'Platform Super Admin';
+
   const remaining = state.employees.filter((e) => e.id !== employeeId);
   const nextActiveEmp =
     state.activeEmployeeId === employeeId ? remaining[0]?.id ?? '' : state.activeEmployeeId;
+
+  const deletionAlert: RiskAlert = {
+    id: `rsk_del_emp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+    tenantId: emp.tenantId,
+    branchId: emp.branchId,
+    severity: 'HIGH',
+    category: 'DELETION_REPORTED',
+    title: `Staff Account Deleted: ${emp.name} (${emp.role})`,
+    detail: `${actorName} permanently removed access for ${emp.name} (${emp.email || 'PIN-only'} · ${storeName} / ${branchName}).`,
+    actorName,
+    status: 'OPEN',
+    createdAt: ts,
+  };
+
+  const deletionAudit: AuditEvent = {
+    id: `aud_del_emp_${Date.now()}`,
+    tenantId: emp.tenantId,
+    branchId: emp.branchId,
+    actorName,
+    actorRole: 'SUPER_ADMIN',
+    action: 'STAFF_ACCOUNT_DELETED',
+    entityRef: emp.email || emp.name,
+    detail: `DELETED staff account "${emp.name}" (${emp.role}) from ${storeName} · ${branchName}.`,
+    integrityHash: pseudoHash(`del_emp:${emp.id}:${ts}`),
+    createdAt: ts,
+  };
 
   return {
     ok: true,
@@ -1451,6 +2051,334 @@ export function adminRevokeEmployee(
       ...state,
       employees: remaining,
       activeEmployeeId: nextActiveEmp,
+      riskAlerts: [deletionAlert, ...state.riskAlerts],
+      auditEvents: [deletionAudit, ...state.auditEvents],
     },
   };
+}
+
+export interface StoreRevenueBreakdown {
+  tenantId: string;
+  tenantName: string;
+  city: string;
+  branchCount: number;
+  billsCount: number;
+  revenuePaise: number;
+  todayRevenuePaise: number;
+  refundsPaise: number;
+  netRevenuePaise: number;
+  gstCollectedPaise: number;
+  openAlertsCount: number;
+  deletionsCount: number;
+}
+
+export interface PlatformRevenueAnalytics {
+  totalRevenuePaise: number;
+  todayRevenuePaise: number;
+  totalRefundsPaise: number;
+  netRevenuePaise: number;
+  totalGstPaise: number;
+  totalBillsCount: number;
+  cashRevenuePaise: number;
+  upiRevenuePaise: number;
+  cardRevenuePaise: number;
+  byStore: StoreRevenueBreakdown[];
+}
+
+export function computePlatformRevenueAnalytics(state: NexBillState): PlatformRevenueAnalytics {
+  const todayStr = new Date().toLocaleDateString('en-CA');
+  let totalRevenuePaise = 0;
+  let todayRevenuePaise = 0;
+  let totalRefundsPaise = 0;
+  let totalGstPaise = 0;
+  let cashRevenuePaise = 0;
+  let upiRevenuePaise = 0;
+  let cardRevenuePaise = 0;
+
+  for (const inv of state.invoices) {
+    totalRevenuePaise += inv.grandTotalPaise;
+    totalGstPaise += inv.cgstTotalPaise + inv.sgstTotalPaise;
+    if (inv.createdAt.slice(0, 10) === todayStr || new Date(inv.createdAt).toLocaleDateString('en-CA') === todayStr) {
+      todayRevenuePaise += inv.grandTotalPaise;
+    }
+    if (inv.payment.method === 'CASH') {
+      cashRevenuePaise += inv.grandTotalPaise;
+    } else if (inv.payment.method === 'UPI_RAZORPAY') {
+      upiRevenuePaise += inv.grandTotalPaise;
+    } else {
+      cardRevenuePaise += inv.grandTotalPaise;
+    }
+  }
+
+  for (const ret of state.returns) {
+    totalRefundsPaise += ret.totalRefundPaise;
+  }
+
+  const byStore: StoreRevenueBreakdown[] = state.tenants.map((tenant) => {
+    const tBranches = state.branches.filter((b) => b.tenantId === tenant.id);
+    const tInvoices = state.invoices.filter((i) => i.tenantId === tenant.id);
+    const tReturns = state.returns.filter((r) => r.tenantId === tenant.id);
+    const revenuePaise = tInvoices.reduce((s, i) => s + i.grandTotalPaise, 0);
+    const tToday = tInvoices
+      .filter(
+        (i) =>
+          i.createdAt.slice(0, 10) === todayStr ||
+          new Date(i.createdAt).toLocaleDateString('en-CA') === todayStr,
+      )
+      .reduce((s, i) => s + i.grandTotalPaise, 0);
+    const refundsPaise = tReturns.reduce((s, r) => s + r.totalRefundPaise, 0);
+    const gstCollectedPaise = tInvoices.reduce((s, i) => s + i.cgstTotalPaise + i.sgstTotalPaise, 0);
+    const openAlertsCount = state.riskAlerts.filter(
+      (a) => a.tenantId === tenant.id && a.status === 'OPEN',
+    ).length;
+    const deletionsCount =
+      state.riskAlerts.filter(
+        (a) => a.tenantId === tenant.id && a.category === 'DELETION_REPORTED',
+      ).length +
+      state.auditEvents.filter(
+        (a) => a.tenantId === tenant.id && a.action.includes('DELETED'),
+      ).length;
+
+    return {
+      tenantId: tenant.id,
+      tenantName: tenant.name,
+      city: tenant.city,
+      branchCount: tBranches.length,
+      billsCount: tInvoices.length,
+      revenuePaise,
+      todayRevenuePaise: tToday,
+      refundsPaise,
+      netRevenuePaise: Math.max(0, revenuePaise - refundsPaise),
+      gstCollectedPaise,
+      openAlertsCount,
+      deletionsCount,
+    };
+  });
+
+  return {
+    totalRevenuePaise,
+    todayRevenuePaise,
+    totalRefundsPaise,
+    netRevenuePaise: Math.max(0, totalRevenuePaise - totalRefundsPaise),
+    totalGstPaise,
+    totalBillsCount: state.invoices.length,
+    cashRevenuePaise,
+    upiRevenuePaise,
+    cardRevenuePaise,
+    byStore,
+  };
+}
+
+export type CollectionCalendarMode = 'SINGLE_DATE' | 'DATE_RANGE' | 'TEN_YEARS';
+
+export interface CollectionCalendarFilter {
+  mode: CollectionCalendarMode;
+  singleDate: string;
+  fromDate: string;
+  toDate: string;
+}
+
+export interface ProductBoughtSummary {
+  productId: string;
+  sku: string;
+  name: string;
+  category?: Product['category'];
+  imageUrl?: string;
+  qtyBought: number;
+  ordersCount: number;
+  revenuePaise: number;
+  avgUnitPaise: number;
+}
+
+export interface StoreCollectionsAnalytics {
+  totalRevenuePaise: number;
+  billsCount: number;
+  gstCollectedPaise: number;
+  cashPaise: number;
+  cashCount: number;
+  upiPaise: number;
+  upiCount: number;
+  cardPaise: number;
+  cardCount: number;
+  productsBought: ProductBoughtSummary[];
+  activeDates: string[];
+  yearlyBreakdown: Array<{ year: number; billsCount: number; revenuePaise: number }>;
+}
+
+export function toLocalDateKey(isoOrDate: string | Date): string {
+  const dt = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(dt.getTime())) {
+    return typeof isoOrDate === 'string' ? isoOrDate.slice(0, 10) : '';
+  }
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function computeStoreCollectionsAnalytics(
+  state: NexBillState,
+  filter: CollectionCalendarFilter,
+  branchOnly = false,
+): StoreCollectionsAnalytics {
+  const storeInvoices = state.invoices.filter(
+    (inv) =>
+      inv.tenantId === state.activeTenantId &&
+      (!branchOnly || inv.branchId === state.activeBranchId),
+  );
+
+  const today = new Date();
+  const tenYearsStart = `${today.getFullYear() - 9}-01-01`;
+  const todayKey = toLocalDateKey(today);
+
+  const rangeMin =
+    filter.fromDate && filter.toDate
+      ? filter.fromDate <= filter.toDate
+        ? filter.fromDate
+        : filter.toDate
+      : filter.fromDate || filter.singleDate;
+  const rangeMax =
+    filter.fromDate && filter.toDate
+      ? filter.fromDate <= filter.toDate
+        ? filter.toDate
+        : filter.fromDate
+      : filter.toDate || todayKey;
+
+  const activeDatesSet = new Set<string>();
+  const yearMap = new Map<number, { billsCount: number; revenuePaise: number }>();
+  for (let y = today.getFullYear() - 9; y <= today.getFullYear(); y += 1) {
+    yearMap.set(y, { billsCount: 0, revenuePaise: 0 });
+  }
+
+  for (const inv of storeInvoices) {
+    const k = toLocalDateKey(inv.createdAt);
+    if (k) activeDatesSet.add(k);
+    const yr = Number(k.slice(0, 4));
+    if (yearMap.has(yr)) {
+      const cur = yearMap.get(yr)!;
+      yearMap.set(yr, {
+        billsCount: cur.billsCount + 1,
+        revenuePaise: cur.revenuePaise + inv.grandTotalPaise,
+      });
+    }
+  }
+
+  const matchedInvoices = storeInvoices.filter((inv) => {
+    const k = toLocalDateKey(inv.createdAt);
+    if (!k) return false;
+    if (filter.mode === 'SINGLE_DATE') {
+      return k === filter.singleDate;
+    }
+    if (filter.mode === 'DATE_RANGE') {
+      return k >= rangeMin && k <= rangeMax;
+    }
+    return k >= tenYearsStart && k <= todayKey;
+  });
+
+  let totalRevenuePaise = 0;
+  let gstCollectedPaise = 0;
+  let cashPaise = 0;
+  let cashCount = 0;
+  let upiPaise = 0;
+  let upiCount = 0;
+  let cardPaise = 0;
+  let cardCount = 0;
+
+  const productAgg = new Map<
+    string,
+    {
+      productId: string;
+      sku: string;
+      name: string;
+      qtyBought: number;
+      invoiceIds: Set<string>;
+      revenuePaise: number;
+    }
+  >();
+
+  for (const inv of matchedInvoices) {
+    totalRevenuePaise += inv.grandTotalPaise;
+    gstCollectedPaise += inv.cgstTotalPaise + inv.sgstTotalPaise;
+
+    if (inv.payment.method === 'CASH') {
+      cashPaise += inv.grandTotalPaise;
+      cashCount += 1;
+    } else if (inv.payment.method === 'UPI_RAZORPAY') {
+      upiPaise += inv.grandTotalPaise;
+      upiCount += 1;
+    } else {
+      cardPaise += inv.grandTotalPaise;
+      cardCount += 1;
+    }
+
+    for (const line of inv.lines) {
+      const existing = productAgg.get(line.productId);
+      if (existing) {
+        existing.qtyBought += line.qty;
+        existing.revenuePaise += line.lineTotalPaise;
+        existing.invoiceIds.add(inv.id);
+      } else {
+        productAgg.set(line.productId, {
+          productId: line.productId,
+          sku: line.sku,
+          name: line.name,
+          qtyBought: line.qty,
+          invoiceIds: new Set([inv.id]),
+          revenuePaise: line.lineTotalPaise,
+        });
+      }
+    }
+  }
+
+  const productsBought: ProductBoughtSummary[] = Array.from(productAgg.values())
+    .map((item) => {
+      const prodMeta = state.products.find((p) => p.id === item.productId);
+      return {
+        productId: item.productId,
+        sku: item.sku,
+        name: item.name,
+        category: prodMeta?.category,
+        imageUrl: prodMeta?.imageUrl,
+        qtyBought: item.qtyBought,
+        ordersCount: item.invoiceIds.size,
+        revenuePaise: item.revenuePaise,
+        avgUnitPaise:
+          item.qtyBought > 0 ? Math.round(item.revenuePaise / item.qtyBought) : 0,
+      };
+    })
+    .sort((a, b) => b.revenuePaise - a.revenuePaise || b.qtyBought - a.qtyBought);
+
+  const yearlyBreakdown = Array.from(yearMap.entries())
+    .map(([year, val]) => ({ year, ...val }))
+    .sort((a, b) => b.year - a.year);
+
+  return {
+    totalRevenuePaise,
+    billsCount: matchedInvoices.length,
+    gstCollectedPaise,
+    cashPaise,
+    cashCount,
+    upiPaise,
+    upiCount,
+    cardPaise,
+    cardCount,
+    productsBought,
+    activeDates: Array.from(activeDatesSet),
+    yearlyBreakdown,
+  };
+}
+
+export function updateProductImage(
+  state: NexBillState,
+  productId: string,
+  imageUrl: string,
+): NexBillState {
+  if (!imageUrl || !imageUrl.trim()) return state;
+  let changed = false;
+  const products = state.products.map((p) => {
+    if (p.id !== productId || p.imageUrl === imageUrl) return p;
+    changed = true;
+    return { ...p, imageUrl };
+  });
+  return changed ? { ...state, products } : state;
 }

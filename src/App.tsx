@@ -1,41 +1,99 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  BarChart3,
+  AlertOctagon,
   Building2,
   Cloud,
   CloudOff,
-  Download,
-  Home,
-  Layers,
   LogOut,
-  Monitor,
   Package,
-  ShieldCheck,
+  PackageMinus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
   ShoppingCart,
-  Upload,
-  UserCheck,
 } from 'lucide-react';
 import { DesktopTitleBar } from './components/DesktopTitleBar';
 import { HomePage } from './components/HomePage';
-import { LoginPortal } from './components/LoginPortal';
+import { LoginPortal, type LoginPrefill } from './components/LoginPortal';
 import { NexBillBrand } from './components/NexBillBrand';
 import { OverviewWorkspace, type WorkspaceTab } from './components/OverviewWorkspace';
 import { PosTerminalWorkspace } from './components/PosTerminalWorkspace';
 import { InventoryProcurementWorkspace } from './components/InventoryProcurementWorkspace';
 import { PaymentsRiskWorkspace } from './components/PaymentsRiskWorkspace';
-import { OfflineSyncWorkspace } from './components/OfflineSyncWorkspace';
-import { ReportsAuditWorkspace } from './components/ReportsAuditWorkspace';
+import { OutOfStockWorkspace } from './components/OutOfStockWorkspace';
+import { DamagedStockWorkspace } from './components/DamagedStockWorkspace';
+import { RefundsWorkspace } from './components/RefundsWorkspace';
 import {
-  getActiveEmployeeName,
   switchBranch,
   switchTenant,
   toggleNetworkMode,
 } from './core/retailStore';
-import { useNexBillStore } from './core/useNexBillStore';
 import type { NexBillState } from './core/types';
+import { useNexBillStore } from './core/useNexBillStore';
 
 type SurfaceView = 'home' | 'login' | 'workspace';
+
+const RETAIL_SESSION_KEY = 'nexbill_retail_auth_session_v1';
+
+interface SavedRetailSession {
+  authenticated: boolean;
+  employeeId: string;
+  tenantId: string;
+  branchId: string;
+  counterId: string;
+  activeTab: WorkspaceTab;
+}
+
+function readSavedRetailSession(): SavedRetailSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(RETAIL_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedRetailSession>;
+    if (!parsed.authenticated || !parsed.employeeId) return null;
+    const validTab: WorkspaceTab =
+      parsed.activeTab === 'pos' ||
+      parsed.activeTab === 'inventory' ||
+      parsed.activeTab === 'out-of-stock' ||
+      parsed.activeTab === 'damaged' ||
+      parsed.activeTab === 'payments' ||
+      parsed.activeTab === 'refunds' ||
+      parsed.activeTab === 'overview'
+        ? parsed.activeTab
+        : 'pos';
+    return {
+      authenticated: true,
+      employeeId: parsed.employeeId,
+      tenantId: parsed.tenantId ?? '',
+      branchId: parsed.branchId ?? '',
+      counterId: parsed.counterId ?? 'CTR-01',
+      activeTab: validTab,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedRetailSession(session: SavedRetailSession) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RETAIL_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearSavedRetailSession() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(RETAIL_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 const NAV_ITEMS: Array<{
   id: WorkspaceTab;
@@ -43,84 +101,124 @@ const NAV_ITEMS: Array<{
   subtitle: string;
   icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'overview', label: 'Dashboard', subtitle: 'Store overview', icon: Activity },
-  { id: 'pos', label: 'Billing Counter', subtitle: 'Scan & checkout', icon: ShoppingCart },
-  { id: 'inventory', label: 'Products & Stock', subtitle: 'Inventory & orders', icon: Package },
-  { id: 'payments', label: 'Payments & Returns', subtitle: 'UPI, refunds & alerts', icon: ShieldCheck },
-  { id: 'offline', label: 'Sync Status', subtitle: 'Offline queue', icon: Layers },
-  { id: 'reports', label: 'Reports & Shifts', subtitle: 'GST & drawer closing', icon: BarChart3 },
+  { id: 'pos', label: 'Billing Counter', subtitle: 'Scan & bill orders', icon: ShoppingCart },
+  { id: 'inventory', label: 'Products & Stock', subtitle: 'Add items & stock', icon: Package },
+  { id: 'out-of-stock', label: 'Out of Stock', subtitle: 'Zero-stock alerts', icon: AlertOctagon },
+  { id: 'damaged', label: 'Damaged Things', subtitle: 'Report damaged items', icon: PackageMinus },
+  { id: 'payments', label: 'Sales & Bills', subtitle: 'Stored bills & print', icon: Receipt },
+  { id: 'refunds', label: 'Refunds', subtitle: 'Claims & proof check', icon: RotateCcw },
+  { id: 'overview', label: 'Dashboard', subtitle: 'Collections & calendar', icon: Activity },
 ];
 
 export function App() {
-  const { state, isDesktopApp, commitState, refreshFromStoreApi, setActiveCounter } =
-    useNexBillStore();
-  const [surface, setSurface] = useState<SurfaceView>('home');
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
-  const [clockText, setClockText] = useState(() =>
-    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+  const { state, isDesktopApp, commitState, refreshFromStoreApi } = useNexBillStore();
+  const [surface, setSurface] = useState<SurfaceView>(() => {
+    const saved = readSavedRetailSession();
+    return saved?.authenticated &&
+      state.tenants.length > 0 &&
+      state.employees.some((e) => e.id === saved.employeeId)
+      ? 'workspace'
+      : 'home';
+  });
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(
+    () => readSavedRetailSession()?.activeTab ?? 'pos',
   );
-  const [backupNotice, setBackupNotice] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [loginPrefill, setLoginPrefill] = useState<LoginPrefill | null>(null);
+  const [isRefreshingPage, setIsRefreshingPage] = useState(false);
+  const [sliderCollapsed, setSliderCollapsed] = useState(false);
+  const hasRestoredSessionRef = useRef(false);
 
+  // Restore saved login once across page refreshes or after initial cloud/API hydration
   useEffect(() => {
-    const timer = setInterval(() => {
-      setClockText(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-    }, 15000);
-    return () => clearInterval(timer);
-  }, []);
+    const saved = readSavedRetailSession();
+    if (!saved?.authenticated) return;
+    if (state.tenants.length === 0 || state.employees.length === 0) return;
 
-  const handleExportBackup = async () => {
-    if (window.nexbillDesktop) {
-      const res = await window.nexbillDesktop.exportBackup(state);
-      if (res.ok) setBackupNotice(`Backup saved to ${res.filePath}`);
-      return;
-    }
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `NexBill-Backup-${new Date().toISOString().slice(0, 10)}.nexbill.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setBackupNotice('Store backup file downloaded.');
-  };
-
-  const handleImportBackup = async () => {
-    if (window.nexbillDesktop) {
-      const res = await window.nexbillDesktop.importBackup();
-      if (res.ok && res.data && Array.isArray(res.data.tenants)) {
-        commitState(res.data);
-        setBackupNotice('Store backup restored successfully.');
+    const matchedEmp = state.employees.find((e) => e.id === saved.employeeId);
+    if (!matchedEmp) {
+      clearSavedRetailSession();
+      hasRestoredSessionRef.current = false;
+      if (surface === 'workspace') {
+        setSurface('login');
       }
       return;
     }
-    fileInputRef.current?.click();
+
+    if (surface === 'home') {
+      setActiveTab(saved.activeTab);
+      setSurface('workspace');
+    }
+
+    if (!hasRestoredSessionRef.current) {
+      hasRestoredSessionRef.current = true;
+      const needsContextRestore =
+        state.activeEmployeeId !== matchedEmp.id ||
+        (saved.tenantId &&
+          state.tenants.some((t) => t.id === saved.tenantId) &&
+          state.activeTenantId !== saved.tenantId);
+
+      if (needsContextRestore) {
+        const targetTenantId = state.tenants.some((t) => t.id === saved.tenantId)
+          ? saved.tenantId
+          : matchedEmp.tenantId;
+        const targetBranchId = state.branches.some(
+          (b) => b.id === saved.branchId && b.tenantId === targetTenantId,
+        )
+          ? saved.branchId
+          : matchedEmp.branchId;
+        commitState({
+          ...state,
+          activeTenantId: targetTenantId,
+          activeBranchId: targetBranchId,
+          activeEmployeeId: matchedEmp.id,
+          activeRole: matchedEmp.role,
+          activeCounterId: saved.counterId || state.activeCounterId,
+        });
+      }
+    }
+  }, [commitState, state, surface]);
+
+  // Keep saved session updated as user switches workspace tabs, stores, or branches
+  useEffect(() => {
+    if (surface !== 'workspace') return;
+    const saved = readSavedRetailSession();
+    const empId = state.activeEmployeeId || saved?.employeeId;
+    if (!empId) return;
+    writeSavedRetailSession({
+      authenticated: true,
+      employeeId: empId,
+      tenantId: state.activeTenantId,
+      branchId: state.activeBranchId,
+      counterId: state.activeCounterId,
+      activeTab,
+    });
+  }, [surface, activeTab, state.activeEmployeeId, state.activeTenantId, state.activeBranchId, state.activeCounterId]);
+
+  const handleOpenSwitchLogin = async (prefill?: LoginPrefill) => {
+    hasRestoredSessionRef.current = false;
+    clearSavedRetailSession();
+    await refreshFromStoreApi(true);
+    setLoginPrefill(prefill ?? null);
+    setSurface('login');
   };
 
-  const handleBrowserFileRestore = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as NexBillState;
-        if (parsed && Array.isArray(parsed.tenants) && Array.isArray(parsed.products)) {
-          commitState(parsed);
-          setBackupNotice('Store backup restored successfully.');
-        }
-      } catch {
-        setBackupNotice('Invalid NexBill backup file.');
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+  const handleWorkspaceRefresh = () => {
+    setIsRefreshingPage(true);
+    if (window.nexbillDesktop?.reloadApp) {
+      void window.nexbillDesktop.reloadApp().finally(() => setIsRefreshingPage(false));
+    } else {
+      window.location.reload();
+    }
   };
 
   if (surface === 'home') {
     return (
       <HomePage
         isDesktopApp={isDesktopApp}
-        onOpenSignIn={() => setSurface('login')}
+        onOpenSignIn={() => {
+          setLoginPrefill(null);
+          setSurface('login');
+        }}
       />
     );
   }
@@ -129,10 +227,24 @@ export function App() {
     return (
       <LoginPortal
         state={state}
-        onBackHome={() => setSurface('home')}
+        initialPrefill={loginPrefill}
+        onBackHome={() => {
+          clearSavedRetailSession();
+          setSurface('home');
+        }}
         onUpdateState={commitState}
         onRefreshStore={refreshFromStoreApi}
-        onEnterWorkspace={(destination) => {
+        onEnterWorkspace={(destination, authenticatedState?: NexBillState) => {
+          hasRestoredSessionRef.current = true;
+          const authSnapshot = authenticatedState ?? state;
+          writeSavedRetailSession({
+            authenticated: true,
+            employeeId: authSnapshot.activeEmployeeId,
+            tenantId: authSnapshot.activeTenantId,
+            branchId: authSnapshot.activeBranchId,
+            counterId: authSnapshot.activeCounterId,
+            activeTab: destination,
+          });
           setActiveTab(destination);
           setSurface('workspace');
         }}
@@ -143,251 +255,289 @@ export function App() {
   const tenant = state.tenants.find((t) => t.id === state.activeTenantId) ?? state.tenants[0];
   const tenantBranches = state.branches.filter((b) => b.tenantId === tenant.id);
   const branch = tenantBranches.find((b) => b.id === state.activeBranchId) ?? tenantBranches[0];
-  const pendingOutboxCount = state.syncOutbox.filter(
-    (e) => e.tenantId === tenant.id && e.status === 'PENDING_OUTBOX',
-  ).length;
   const isOnline = state.networkMode === 'ONLINE';
-  const operatorName = getActiveEmployeeName(state);
+  const outOfStockCount = state.products.filter(
+    (p) =>
+      p.tenantId === state.activeTenantId &&
+      p.branchId === state.activeBranchId &&
+      p.stockQty <= 0,
+  ).length;
+  const pendingRefundAppsCount = (state.refundApplications ?? []).filter(
+    (a) => a.tenantId === state.activeTenantId && a.status === 'PENDING_REVIEW',
+  ).length;
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-[#f7f4ef] text-[#071226]">
+    <div className="h-screen flex flex-col overflow-hidden bg-[#FCFAF7] text-[#0A1428]">
       <DesktopTitleBar title="NexBill Retail OS" />
       <div className="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".json"
-        onChange={handleBrowserFileRestore}
-        className="hidden"
-      />
-
-      {/* Warm Stone Editorial Navigation Rail */}
-      <aside className="relative z-10 lg:w-68 shrink-0 bg-[#EFECE6] text-[#0D1520] flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#0D1520]/8 lg:h-full lg:overflow-y-auto">
-        <div className="p-5 space-y-6">
-          <NexBillBrand variant="full" theme="light" size="md" />
-
-          <div className="rounded-lg border border-[#0D1520]/8 bg-[#FAF8F5] p-3.5 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#4E5968]">
-              <Building2 className="h-3.5 w-3.5 text-[#B84A24]" />
-              Active Business & Branch
-            </div>
-
-            <select
-              aria-label="Select Business"
-              value={tenant.id}
-              onChange={(e) => commitState(switchTenant(state, e.target.value))}
-              className="w-full rounded-md border border-[#0D1520]/12 bg-white px-3 py-2 text-xs font-semibold text-[#0D1520] focus:border-[#B84A24] focus:outline-none"
-            >
-              {state.tenants.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} ({t.city})
-                </option>
-              ))}
-            </select>
-
-            <select
-              aria-label="Select Store Branch"
-              value={branch?.id ?? ''}
-              onChange={(e) => commitState(switchBranch(state, e.target.value))}
-              className="w-full rounded-md border border-[#0D1520]/12 bg-white px-3 py-2 text-xs font-medium text-[#4E5968] focus:border-[#B84A24] focus:outline-none"
-            >
-              {tenantBranches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.code} · {b.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`group flex items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-all cursor-pointer ${
-                    active
-                      ? 'border-[#0D1520]/10 bg-white text-[#0D1520] shadow-[0_1px_2px_rgba(13,21,32,0.05)]'
-                      : 'border-transparent text-[#4E5968] hover:bg-white/60 hover:text-[#0D1520]'
-                  }`}
-                >
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-[#B84A24]' : 'text-[#7C8796] group-hover:text-[#B84A24]'
-                    }`}
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold leading-tight truncate">{item.label}</div>
-                    <div className="text-[10px] truncate text-[#7C8796]">
-                      {item.subtitle}
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Bottom Operator & Backup Controls */}
-        <div className="p-5 border-t border-[#0D1520]/8 space-y-2.5">
-          <div className="rounded-lg border border-[#0D1520]/8 bg-[#FAF8F5] p-3 text-[11px] space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[#4E5968]">Operator</span>
-              <span className="font-semibold text-[#0D1520]">{operatorName}</span>
-            </div>
-            <div className="flex items-center justify-between text-[#4E5968]">
-              <span>Role</span>
-              <span className="font-semibold text-[#B84A24]">{state.activeRole}</span>
-            </div>
-            <div className="flex items-center justify-between text-[#4E5968]">
-              <span>Pending Syncs</span>
-              <span className="font-mono-num font-semibold text-[#0D1520]">{pendingOutboxCount}</span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={handleExportBackup}
-              className="inline-flex items-center justify-center gap-1 rounded-md border border-[#0D1520]/10 bg-white py-2 text-[11px] font-semibold text-[#0D1520] hover:border-[#B84A24] transition-colors cursor-pointer"
-            >
-              <Download className="h-3 w-3 text-[#B84A24]" />
-              Backup
-            </button>
-            <button
-              type="button"
-              onClick={handleImportBackup}
-              className="inline-flex items-center justify-center gap-1 rounded-md border border-[#0D1520]/10 bg-white py-2 text-[11px] font-semibold text-[#0D1520] hover:border-[#B84A24] transition-colors cursor-pointer"
-            >
-              <Upload className="h-3 w-3 text-[#B84A24]" />
-              Restore
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setSurface('login')}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-[#0D1520]/10 bg-white py-2.5 text-[11px] font-semibold text-[#0D1520] hover:border-[#B84A24] transition-colors cursor-pointer"
-          >
-            <LogOut className="h-3.5 w-3.5 text-[#B84A24]" />
-            Sign Out
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Workspace */}
-      <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:overflow-y-auto bg-[#F6F3EE]">
-        <header
-          className="sticky top-0 z-20 bg-[#FAF8F5]/95 backdrop-blur-md px-5 py-3.5 md:px-8"
-          style={{ borderBottom: '1px solid rgba(13, 21, 32, 0.06)' }}
+        {/* Hospital-OS Style Smooth Collapsible Navigation Slider */}
+        <aside
+          className={`relative z-20 shrink-0 bg-[#FFFFFF] text-[#0A1428] flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#EBE3D8] lg:h-full lg:overflow-y-auto lg:overflow-x-hidden lg:transition-[width] lg:duration-300 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            sliderCollapsed ? 'lg:w-[82px]' : 'lg:w-64'
+          }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2 text-xs text-[#4E5968]">
-                <span className="font-semibold text-[#0D1520]">{tenant.name}</span>
-                <span>·</span>
-                <span>{branch?.name}</span>
-              </div>
-              <h1 className="font-serif-editorial text-xl md:text-[1.45rem] font-normal text-[#0D1520]">
-                {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
-              </h1>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="hidden xl:inline-flex items-center gap-1.5 rounded-md border border-[#0D1520]/10 bg-white px-3 py-1.5 font-mono-num text-xs font-medium text-[#0D1520]">
-                <Monitor className="h-3.5 w-3.5 text-[#B84A24]" />
-                {isDesktopApp ? 'Desktop App' : 'Web App'} · {clockText}
-              </span>
-
-              <div className="hidden sm:inline-flex items-center gap-1.5 rounded-md border border-[#0D1520]/10 bg-white px-3 py-1.5 text-xs font-medium text-[#4E5968]">
-                <UserCheck className="h-3.5 w-3.5 text-[#B84A24]" />
-                <span className="text-[#0D1520] font-semibold">{operatorName}</span>
-                <span className="text-[#0D1520]/20">|</span>
-                <span className="font-mono-num text-[#0D1520]">{state.activeCounterId}</span>
-              </div>
+          <div className="p-4 space-y-5">
+            <div
+              className={`flex items-center ${
+                sliderCollapsed ? 'lg:justify-center' : 'justify-between'
+              } gap-2 pb-3 border-b border-[#EBE3D8]/80`}
+            >
+              {sliderCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => setSliderCollapsed(false)}
+                  title="Expand sidebar"
+                  className="hidden lg:inline-flex items-center justify-center rounded-xl p-1 hover:bg-[#FFF4EC] transition-colors cursor-pointer"
+                >
+                  <NexBillBrand variant="icon" theme="light" size="sm" />
+                </button>
+              ) : (
+                <NexBillBrand variant="full" theme="light" size="md" />
+              )}
 
               <button
                 type="button"
-                onClick={() => commitState(toggleNetworkMode(state))}
-                className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  isOnline
-                    ? 'border-[#b9decb] bg-[#f1fbf6] text-[#146c4e] hover:bg-[#e3f7ec]'
-                    : 'border-[#f1bca0] bg-[#fff4ec] text-[#9b3509] hover:bg-[#ffe8d8]'
-                }`}
+                onClick={() => setSliderCollapsed((c) => !c)}
+                aria-label={sliderCollapsed ? 'Expand navigation slider' : 'Collapse navigation slider'}
+                title={sliderCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="hidden lg:inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] text-[#47526B] hover:border-[#C2440F] hover:bg-[#FFF4EC] hover:text-[#C2440F] transition-all cursor-pointer"
               >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    isOnline ? 'bg-[#157f5c]' : 'bg-[#B84A24]'
-                  }`}
-                />
-                {isOnline ? (
-                  <>
-                    <Cloud className="h-3.5 w-3.5" />
-                    Internet Connected
-                  </>
+                {sliderCollapsed ? (
+                  <PanelLeftOpen className="h-4 w-4" />
                 ) : (
-                  <>
-                    <CloudOff className="h-3.5 w-3.5" />
-                    Offline Mode
-                  </>
+                  <PanelLeftClose className="h-4 w-4" />
                 )}
               </button>
+            </div>
 
-              <button
-                type="button"
-                onClick={() => setSurface('home')}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#0D1520]/10 bg-white px-3 py-1.5 text-xs font-semibold text-[#0D1520] hover:border-[#B84A24] transition-colors cursor-pointer"
-              >
-                <Home className="h-3.5 w-3.5 text-[#B84A24]" />
-                Home
-              </button>
+            <nav className="grid grid-cols-2 lg:grid-cols-1 gap-1.5">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    title={sliderCollapsed ? `${item.label} — ${item.subtitle}` : undefined}
+                    className={`group relative flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-all duration-200 cursor-pointer ${
+                      sliderCollapsed ? 'lg:justify-center lg:px-0' : ''
+                    } ${
+                      active
+                        ? 'border-[#C2440F] bg-gradient-to-r from-[#C2440F] to-[#D6531B] text-white shadow-[0_10px_24px_-10px_rgba(194,68,15,0.6)]'
+                        : 'border-transparent text-[#47526B] hover:translate-x-0.5 hover:border-[#EBE3D8] hover:bg-[#FAF6F0] hover:text-[#0A1428]'
+                    }`}
+                  >
+                    {active && !sliderCollapsed && (
+                      <span className="hidden lg:block absolute left-1 top-2 bottom-2 w-1 rounded-full bg-white/85" />
+                    )}
+                    <Icon
+                      className={`h-4 w-4 shrink-0 transition-transform duration-200 group-hover:scale-110 ${
+                        active ? 'text-white' : 'text-[#C2440F]'
+                      }`}
+                    />
+                    <div
+                      className={`min-w-0 flex-1 transition-all duration-200 ${
+                        sliderCollapsed ? 'lg:hidden' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-semibold leading-tight truncate">
+                          {item.label}
+                        </span>
+                        {item.id === 'out-of-stock' && outOfStockCount > 0 && (
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none ${
+                              active ? 'bg-white text-[#C2440F]' : 'bg-[#b91c1c] text-white'
+                            }`}
+                          >
+                            {outOfStockCount}
+                          </span>
+                        )}
+                        {item.id === 'refunds' && pendingRefundAppsCount > 0 && (
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 font-mono-num text-[10px] font-bold leading-none ${
+                              active ? 'bg-white text-[#C2440F]' : 'bg-[#C2440F] text-white'
+                            }`}
+                          >
+                            {pendingRefundAppsCount}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`text-[10px] truncate ${
+                          active ? 'text-[#FFE7D6]' : 'text-[#76839B]'
+                        }`}
+                      >
+                        {item.subtitle}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* Neutral Store Terminal Status (No Employee Details Displayed) */}
+          <div className="p-4 border-t border-[#EBE3D8] bg-[#FCFAF7]">
+            <div
+              className={`rounded-xl border border-[#EBE3D8] bg-white px-3 py-2 text-xs flex items-center gap-2.5 transition-all ${
+                sliderCollapsed ? 'lg:justify-center lg:px-1.5' : 'justify-between'
+              }`}
+              title={tenant.name}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#FFF4EC] border border-[#F2CDB3] text-xs font-bold uppercase text-[#C2440F]">
+                  {tenant.name.slice(0, 1)}
+                </span>
+                <div className={`min-w-0 ${sliderCollapsed ? 'lg:hidden' : ''}`}>
+                  <p className="font-semibold text-[#0A1428] truncate">Store Terminal</p>
+                  <p className="text-[10px] font-medium text-[#157f5c]">Active Session</p>
+                </div>
+              </div>
+              <span
+                className={`h-2 w-2 rounded-full bg-[#157f5c] ring-2 ring-[#157f5c]/20 shrink-0 ${
+                  sliderCollapsed ? 'lg:hidden' : ''
+                }`}
+                title="Active"
+              />
             </div>
           </div>
-        </header>
+        </aside>
 
-        {backupNotice && (
-          <div className="mx-5 md:mx-8 mt-4 flex items-center justify-between rounded-lg border border-[#cfe5da] bg-[#f1fbf6] px-4 py-2.5 text-xs font-semibold text-[#146c4e]">
-            <span>{backupNotice}</span>
-            <button
-              type="button"
-              onClick={() => setBackupNotice(null)}
-              className="underline cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+        {/* Main Workspace */}
+        <div className="relative z-10 flex-1 flex flex-col min-w-0 lg:overflow-y-auto bg-[#FCFAF7]">
+          <header
+            className="sticky top-0 z-20 bg-[#FCFAF7]/92 backdrop-blur-md px-5 py-3 md:px-8"
+            style={{ borderBottom: '1px solid #EBE3D8' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Store & Branch Promoted Cleanly to Top Header */}
+              <div className="flex flex-wrap items-center gap-3.5">
+                <div className="inline-flex items-center gap-2 rounded-xl border border-[#EBE3D8] bg-white px-3 py-1.5 shadow-2xs">
+                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#FFF4EC] border border-[#F2CDB3] text-[#C2440F]">
+                    <Building2 className="h-3.5 w-3.5" />
+                  </span>
+                  {state.tenants.length > 1 ? (
+                    <select
+                      aria-label="Select Store"
+                      value={tenant.id}
+                      onChange={(e) => commitState(switchTenant(state, e.target.value))}
+                      className="bg-transparent text-xs font-bold text-[#0A1428] focus:outline-none cursor-pointer"
+                    >
+                      {state.tenants.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-xs font-bold text-[#0A1428]">{tenant.name}</span>
+                  )}
+                  <span className="text-[#D8CDC0]">·</span>
+                  {tenantBranches.length > 1 ? (
+                    <select
+                      aria-label="Select Store Branch"
+                      value={branch?.id ?? ''}
+                      onChange={(e) => commitState(switchBranch(state, e.target.value))}
+                      className="bg-transparent text-xs font-medium text-[#C2440F] focus:outline-none cursor-pointer"
+                    >
+                      {tenantBranches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="text-xs font-semibold text-[#C2440F]">{branch?.name}</span>
+                  )}
+                </div>
 
-        <main
-          key={activeTab}
-          className="flex-1 px-5 py-6 md:px-8 max-w-[1440px] w-full mx-auto animate-page-enter"
-        >
-          {activeTab === 'overview' && (
-            <OverviewWorkspace state={state} onNavigate={setActiveTab} />
-          )}
-          {activeTab === 'pos' && (
-            <PosTerminalWorkspace
-              state={state}
-              onUpdateState={commitState}
-              onCounterChange={setActiveCounter}
-              onOpenInventory={() => setActiveTab('inventory')}
-            />
-          )}
-          {activeTab === 'inventory' && (
-            <InventoryProcurementWorkspace state={state} onUpdateState={commitState} />
-          )}
-          {activeTab === 'payments' && (
-            <PaymentsRiskWorkspace state={state} onUpdateState={commitState} />
-          )}
-          {activeTab === 'offline' && (
-            <OfflineSyncWorkspace state={state} onUpdateState={commitState} />
-          )}
-          {activeTab === 'reports' && <ReportsAuditWorkspace state={state} />}
-        </main>
-      </div>
+                <h1 className="font-serif-editorial text-xl md:text-[1.45rem] font-normal text-[#0A1428]">
+                  {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
+                </h1>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                {!isDesktopApp && (
+                  <button
+                    type="button"
+                    onClick={() => void handleWorkspaceRefresh()}
+                    disabled={isRefreshingPage}
+                    aria-label="Refresh workspace"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#EBE3D8] bg-white text-[#C2440F] hover:border-[#C2440F] hover:bg-[#FFF4EC] transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingPage ? 'animate-spin' : ''}`} />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => commitState(toggleNetworkMode(state))}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    isOnline
+                      ? 'border-[#b9decb] bg-[#f1fbf6] text-[#146c4e] hover:bg-[#e3f7ec]'
+                      : 'border-[#F29A63] bg-[#FFF2E8] text-[#A33608] hover:bg-[#ffe5d2]'
+                  }`}
+                >
+                  {isOnline ? (
+                    <>
+                      <Cloud className="h-3.5 w-3.5" />
+                      Online
+                    </>
+                  ) : (
+                    <>
+                      <CloudOff className="h-3.5 w-3.5" />
+                      Offline
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleOpenSwitchLogin()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#EBE3D8] bg-[#F4EBE0]/65 px-3.5 py-1.5 text-xs font-semibold text-[#0A1428] hover:border-[#C2440F] hover:text-[#C2440F] transition-colors cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5 text-[#C2440F]" />
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main
+            key={activeTab}
+            className="flex-1 px-5 py-6 md:px-8 max-w-[1440px] w-full mx-auto animate-showcase-reveal"
+          >
+            {activeTab === 'pos' && (
+              <PosTerminalWorkspace
+                state={state}
+                onUpdateState={commitState}
+              />
+            )}
+            {activeTab === 'inventory' && (
+              <InventoryProcurementWorkspace state={state} onUpdateState={commitState} />
+            )}
+            {activeTab === 'out-of-stock' && (
+              <OutOfStockWorkspace state={state} onUpdateState={commitState} />
+            )}
+            {activeTab === 'damaged' && (
+              <DamagedStockWorkspace state={state} onUpdateState={commitState} />
+            )}
+            {activeTab === 'payments' && (
+              <PaymentsRiskWorkspace state={state} onUpdateState={commitState} />
+            )}
+            {activeTab === 'refunds' && (
+              <RefundsWorkspace state={state} onUpdateState={commitState} />
+            )}
+            {activeTab === 'overview' && (
+              <OverviewWorkspace
+                state={state}
+                onRestoreState={commitState}
+              />
+            )}
+          </main>
+        </div>
       </div>
     </div>
   );

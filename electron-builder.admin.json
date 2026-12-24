@@ -12,6 +12,8 @@
     "dist-admin-site/**/*",
     "electron/admin-main.cjs",
     "electron/preload.cjs",
+    "server/store-persistence.cjs",
+    "server/supabase-bridge.cjs",
     "build/icon.png",
     "build/icon.ico"
   ],

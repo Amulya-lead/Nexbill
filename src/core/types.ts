@@ -74,6 +74,7 @@ export interface Product {
   batchNo: string;
   expiryDate: string;
   supplierId: string;
+  imageUrl?: string;
 }
 
 export interface CartItem {
@@ -82,7 +83,10 @@ export interface CartItem {
   barcode: string;
   name: string;
   gstRatePct: 0 | 5 | 12 | 18;
+  gstEdited?: boolean;
   unitPricePaise: number;
+  priceEdited?: boolean;
+  offerLabel?: string;
   qty: number;
   discountPct: number;
   priceVersion: number;
@@ -223,6 +227,29 @@ export interface ReturnRecord {
   createdAt: string;
 }
 
+export interface RefundApplication {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  saleId: string;
+  invoiceNumber: string;
+  items: Array<{
+    productId: string;
+    sku: string;
+    name: string;
+    qty: number;
+    refundPaise: number;
+  }>;
+  requestedRefundPaise: number;
+  reason: string;
+  customerNote?: string;
+  proofImageUrl?: string;
+  legitimacyCheckNote?: string;
+  status: 'PENDING_REVIEW' | 'ACCEPTED' | 'REJECTED';
+  createdAt: string;
+  reviewedAt?: string;
+}
+
 export interface ApprovalRequest {
   id: string;
   tenantId: string;
@@ -247,12 +274,51 @@ export interface RiskAlert {
     | 'HIGH_DISCOUNT_PATTERN'
     | 'REFUND_SPIKE'
     | 'OFFLINE_UPI_AGING'
-    | 'FAILED_PIN_ATTEMPTS';
+    | 'FAILED_PIN_ATTEMPTS'
+    | 'DELETION_REPORTED'
+    | 'STOCK_REDUCTION_ALERT'
+    | 'MANUAL_PRICE_OVERRIDE'
+    | 'DAMAGED_STOCK_REPORTED';
   title: string;
   detail: string;
   actorName: string;
   status: 'OPEN' | 'REVIEWED';
   createdAt: string;
+}
+
+export interface DamagedStockReport {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  productId: string;
+  sku: string;
+  barcode: string;
+  productName: string;
+  qtyDamaged: number;
+  unitSellingPaise: number;
+  lossValuePaise: number;
+  reason: string;
+  reportedBy: string;
+  createdAt: string;
+}
+
+export interface BackupSnapshotMeta {
+  fileName: string;
+  kind: 'daily' | 'manual';
+  dateLabel: string;
+  createdAt: string;
+  sizeBytes: number;
+  billsCount: number;
+  totalRevenuePaise: number;
+  storesCount: number;
+  deletionsCount?: number;
+}
+
+export interface BackupCatalogSummary {
+  dailyDir: string;
+  manualDir: string;
+  daily: BackupSnapshotMeta[];
+  manual: BackupSnapshotMeta[];
 }
 
 export interface SyncOutboxEvent {
@@ -311,11 +377,13 @@ export interface NexBillState {
   invoices: SaleInvoice[];
   stockLedger: StockLedgerEntry[];
   returns: ReturnRecord[];
+  refundApplications?: RefundApplication[];
   approvals: ApprovalRequest[];
   riskAlerts: RiskAlert[];
   syncOutbox: SyncOutboxEvent[];
   syncInboxProcessedIds: string[];
   auditEvents: AuditEvent[];
+  damagedReports?: DamagedStockReport[];
   sequenceCounters: Record<string, number>;
   processedIdempotencyKeys: Record<string, string>;
 }

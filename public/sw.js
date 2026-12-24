@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nexbill-retail-os-v8';
+const CACHE_NAME = 'nexbill-retail-os-v9';
 const CORE_ASSETS = [
   './',
   './index.html',

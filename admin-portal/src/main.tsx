@@ -15,9 +15,15 @@ import { useNexBillStore } from '../../src/core/useNexBillStore';
 import './admin.css';
 
 function SeparateAdminWebsite() {
-  const { state, commitState } = useNexBillStore();
+  const { state, commitState, refreshFromStoreApi } = useNexBillStore('admin');
 
-  return <SuperAdminDashboard state={state} onUpdateState={commitState} />;
+  return (
+    <SuperAdminDashboard
+      state={state}
+      onUpdateState={commitState}
+      onRefreshState={() => refreshFromStoreApi(true)}
+    />
+  );
 }
 
 createRoot(document.getElementById('admin-root')!).render(

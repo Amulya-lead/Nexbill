@@ -11,16 +11,26 @@ import {
   authenticatePlatformAdmin,
   authenticatePortalLogin,
   commitCheckout,
+  computePlatformRevenueAnalytics,
+  computeStoreCollectionsAnalytics,
+  decideRefundApplication,
+  deleteProduct,
   processReturnReversal,
   reconcilePendingPayment,
+  recordBillingMalpracticeOrCancellation,
+  reportDamagedStock,
   resolveProductByScan,
+  submitRefundApplication,
+  toLocalDateKey,
   switchTenant,
   syncOutboxToCloud,
   toggleNetworkMode,
   updatePlatformAdminPassword,
   verifyTenantManagerPin,
 } from './retailStore';
-import { createEmptyNexBillState, DEMO_CREDENTIALS, ensureDemoAccessSeeded } from './seedData';
+import { generateProductImage } from './productArt';
+import { buildSaleReceiptHtml } from './receiptPrinter';
+import { createEmptyNexBillState } from './seedData';
 
 function createAdminProvisionedWorkspace() {
   let state = createEmptyNexBillState();
@@ -388,41 +398,73 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(counterLogin.state.activeCounterId).toBe('CTR-01');
   });
 
-  it('seeds ready-to-use demo credentials with scannable items and supports adding new barcodes', () => {
-    const seeded = ensureDemoAccessSeeded(createEmptyNexBillState());
-    const login = authenticatePortalLogin(seeded, {
-      mode: 'PORTAL',
-      email: DEMO_CREDENTIALS.username,
-      password: DEMO_CREDENTIALS.password,
+  it('authenticates real admin-created staff by work email, staff username, or counter PIN and supports barcode checkout', () => {
+    const empty = createEmptyNexBillState();
+    const prov = adminProvisionStore(empty, {
+      businessName: 'trug',
+      legalName: 'food',
+      gstin: '36TRUG1234K1Z5',
+      city: 'Hyd',
+      plan: 'MULTI_BRANCH_SAAS',
+      managerApprovalPin: '9876',
+      branchName: 'chnadanagr',
+      branchCode: 'SRF43',
+      branchAddress: 'chandanagar',
+      activeCounters: 4,
     });
-    expect(login.ok).toBe(true);
-    expect(login.employee?.name).toBe('Demo Operator');
+    expect(prov.ok).toBe(true);
 
-    const cashierLogin = authenticatePortalLogin(seeded, {
-      mode: 'PORTAL',
-      email: DEMO_CREDENTIALS.cashierUsername,
-      password: DEMO_CREDENTIALS.cashierPassword,
+    const cred = adminIssueCredentials(prov.state, {
+      tenantId: prov.tenant!.id,
+      branchId: prov.branch!.id,
+      name: 'amulya',
+      role: 'MANAGER',
+      email: 'manager@nexbill.app',
+      password: 'NexAdmin@2026',
+      shiftPin: '1111',
+      maxDiscountPct: 25,
+      openingFloatPaise: 0,
     });
-    expect(cashierLogin.ok).toBe(true);
-    expect(cashierLogin.employee?.role).toBe('CASHIER');
+    expect(cred.ok).toBe(true);
 
-    const demoItem = resolveProductByScan(login.state, '8901001');
-    expect(demoItem?.name).toBe('Organic A2 Farm Milk 1L');
+    const byEmail = authenticatePortalLogin(cred.state, {
+      mode: 'PORTAL',
+      email: 'manager@nexbill.app',
+      password: 'NexAdmin@2026',
+    });
+    expect(byEmail.ok).toBe(true);
+    expect(byEmail.employee?.name).toBe('amulya');
 
-    const added = addProduct(login.state, {
-      name: 'Demo Trail Mix 200g',
-      sku: 'DEM-MIX-200',
+    const byUsername = authenticatePortalLogin(cred.state, {
+      mode: 'PORTAL',
+      email: 'amulya',
+      password: 'NexAdmin@2026',
+    });
+    expect(byUsername.ok).toBe(true);
+    expect(byUsername.employee?.email).toBe('manager@nexbill.app');
+
+    const byCounterPin = authenticatePortalLogin(cred.state, {
+      mode: 'POS',
+      branchId: prov.branch!.id,
+      counterId: 'CTR-01',
+      shiftPin: '1111',
+    });
+    expect(byCounterPin.ok).toBe(true);
+
+    const added = addProduct(byUsername.state, {
+      name: 'Filter Kaapi 200g',
+      sku: 'SKU-KAAPI',
       barcode: '89099999',
-      category: 'Snacks & Bakery',
+      category: 'Beverages',
       unit: 'Pack',
-      hsnCode: '2106',
-      gstRatePct: 12,
+      hsnCode: '0901',
+      gstRatePct: 5,
       mrpPaise: 15000,
       sellingPricePaise: 13500,
       costPricePaise: 9500,
       stockQty: 12,
       reorderLevel: 3,
-      batchNo: 'B-DEMO',
+      batchNo: 'B-01',
       expiryDate: '2027-12-31',
     });
     expect(added.ok).toBe(true);
@@ -431,7 +473,7 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(resolvedNew?.id).toBe(added.product?.id);
 
     const sale = commitCheckout(added.state, {
-      idempotencyKey: 'demo_scan_checkout_1',
+      idempotencyKey: 'real_scan_checkout_1',
       counterId: 'CTR-01',
       items: [
         {
@@ -451,5 +493,346 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     });
     expect(sale.ok).toBe(true);
     expect(resolveProductByScan(sale.state, '89099999')?.stockQty).toBe(10);
+  });
+
+  it('auto-generates tailored product artwork without requiring manual codes and updates totals with quantity', () => {
+    const state = createAdminProvisionedWorkspace();
+    const mango = addProduct(state, {
+      name: 'Fresh Alphonso Mango',
+      barcode: '89077112',
+      category: 'Fresh & Dairy',
+      sellingPricePaise: 12000,
+      stockQty: 15,
+    });
+    expect(mango.ok).toBe(true);
+    expect(mango.product?.imageUrl).toContain('data:image/svg+xml');
+    expect(mango.product?.imageUrl).not.toBe(
+      generateProductImage('Ceramic Coffee Cup', 'Home Essentials'),
+    );
+
+    const qtyOne = computeAuthoritativeCartTotals([
+      {
+        productId: mango.product!.id,
+        sku: mango.product!.sku,
+        barcode: mango.product!.barcode,
+        name: mango.product!.name,
+        gstRatePct: mango.product!.gstRatePct,
+        unitPricePaise: mango.product!.sellingPricePaise,
+        qty: 1,
+        discountPct: 0,
+        priceVersion: mango.product!.priceVersion,
+      },
+    ]);
+    const qtyThree = computeAuthoritativeCartTotals([
+      {
+        productId: mango.product!.id,
+        sku: mango.product!.sku,
+        barcode: mango.product!.barcode,
+        name: mango.product!.name,
+        gstRatePct: mango.product!.gstRatePct,
+        unitPricePaise: mango.product!.sellingPricePaise,
+        qty: 3,
+        discountPct: 0,
+        priceVersion: mango.product!.priceVersion,
+      },
+    ]);
+    expect(qtyThree.grandTotalPaise).toBe(qtyOne.grandTotalPaise * 3);
+  });
+
+  it('records all deletions, billing malpractices, and calculates platform revenue analytics', () => {
+    let state = createAdminProvisionedWorkspace();
+    const milk = resolveProductByScan(state, '890000000001')!;
+
+    // Complete a bill so revenue & stored bill metrics populate
+    const sale = commitCheckout(state, {
+      idempotencyKey: 'idem_rev_audit_1',
+      items: [
+        {
+          productId: milk.id,
+          sku: milk.sku,
+          barcode: milk.barcode,
+          name: milk.name,
+          gstRatePct: milk.gstRatePct,
+          unitPricePaise: milk.sellingPricePaise,
+          qty: 2,
+          discountPct: 0,
+          priceVersion: milk.priceVersion,
+        },
+      ],
+      paymentMethod: 'CASH',
+      cashTenderedPaise: 20000,
+    });
+    expect(sale.ok).toBe(true);
+    state = sale.state;
+
+    const rev = computePlatformRevenueAnalytics(state);
+    expect(rev.totalBillsCount).toBe(1);
+    expect(rev.totalRevenuePaise).toBe(sale.invoice!.grandTotalPaise);
+    expect(rev.byStore[0]?.billsCount).toBe(1);
+
+    // Record order cancellation/deletion and failed PIN malpractice
+    state = recordBillingMalpracticeOrCancellation(state, {
+      kind: 'ORDER_CLEARED',
+      summary: 'Active Order Deleted',
+      detail: 'Cleared ₹140.00 unbilled order',
+      valuePaise: 14000,
+    });
+    state = recordBillingMalpracticeOrCancellation(state, {
+      kind: 'FAILED_PIN',
+      summary: 'Wrong PIN Entered',
+      detail: 'Bad manager PIN attempt',
+    });
+
+    // Delete a product permanently -> reported clearly in riskAlerts & auditEvents
+    const delProd = deleteProduct(state, milk.id, 'Removed discontinued pack');
+    expect(delProd.ok).toBe(true);
+    expect(resolveProductByScan(delProd.state, '890000000001')).toBeUndefined();
+    expect(delProd.state.auditEvents[0]?.action).toBe('PRODUCT_DELETED');
+    expect(delProd.state.riskAlerts[0]?.category).toBe('DELETION_REPORTED');
+
+    // Revoke staff -> also logs STAFF_ACCOUNT_DELETED & DELETION_REPORTED
+    const empId = delProd.state.employees[0]!.id;
+    const revEmp = adminRevokeEmployee(delProd.state, empId);
+    expect(revEmp.ok).toBe(true);
+    expect(revEmp.state.auditEvents[0]?.action).toBe('STAFF_ACCOUNT_DELETED');
+    expect(revEmp.state.riskAlerts[0]?.category).toBe('DELETION_REPORTED');
+  });
+
+  it('tracks damaged things, triggers instant out-of-stock at 0, and separates Cash/UPI/Card collections & products bought', () => {
+    let state = createAdminProvisionedWorkspace();
+    const milk = resolveProductByScan(state, '890000000001')!;
+    // milk starts with 20 units
+    const overOrder = commitCheckout(state, {
+      idempotencyKey: 'idem_over_stock',
+      items: [
+        {
+          productId: milk.id,
+          sku: milk.sku,
+          barcode: milk.barcode,
+          name: milk.name,
+          gstRatePct: milk.gstRatePct,
+          unitPricePaise: milk.sellingPricePaise,
+          qty: 25,
+          discountPct: 0,
+          priceVersion: milk.priceVersion,
+        },
+      ],
+      paymentMethod: 'CASH',
+      cashTenderedPaise: 500000,
+    });
+    expect(overOrder.ok).toBe(false);
+    expect(overOrder.error).toContain('Insufficient stock');
+
+    // Cash purchase of 5 units
+    const cashSale = commitCheckout(state, {
+      idempotencyKey: 'idem_col_cash',
+      items: [
+        {
+          productId: milk.id,
+          sku: milk.sku,
+          barcode: milk.barcode,
+          name: milk.name,
+          gstRatePct: milk.gstRatePct,
+          unitPricePaise: milk.sellingPricePaise,
+          qty: 5,
+          discountPct: 0,
+          priceVersion: milk.priceVersion,
+        },
+      ],
+      paymentMethod: 'CASH',
+      cashTenderedPaise: 50000,
+    });
+    expect(cashSale.ok).toBe(true);
+    state = cashSale.state;
+
+    // UPI purchase of 5 units
+    const upiSale = commitCheckout(state, {
+      idempotencyKey: 'idem_col_upi',
+      items: [
+        {
+          productId: milk.id,
+          sku: milk.sku,
+          barcode: milk.barcode,
+          name: milk.name,
+          gstRatePct: milk.gstRatePct,
+          unitPricePaise: milk.sellingPricePaise,
+          qty: 5,
+          discountPct: 0,
+          priceVersion: milk.priceVersion,
+        },
+      ],
+      paymentMethod: 'UPI_RAZORPAY',
+    });
+    expect(upiSale.ok).toBe(true);
+    state = upiSale.state;
+
+    // Damage remaining 10 units -> drops stockQty immediately to 0 (Out of Stock)
+    const dmgRes = reportDamagedStock(state, {
+      productId: milk.id,
+      qtyDamaged: 10,
+      reason: 'Damaged crate in storage',
+    });
+    expect(dmgRes.ok).toBe(true);
+    state = dmgRes.state;
+    expect(resolveProductByScan(state, '890000000001')?.stockQty).toBe(0);
+    expect(state.damagedReports).toHaveLength(1);
+    expect(state.auditEvents[0]?.action).toBe('DAMAGED_STOCK_REPORTED');
+
+    const todayKey = toLocalDateKey(new Date());
+    const colToday = computeStoreCollectionsAnalytics(state, {
+      mode: 'SINGLE_DATE',
+      singleDate: todayKey,
+      fromDate: todayKey,
+      toDate: todayKey,
+    });
+    expect(colToday.billsCount).toBe(2);
+    expect(colToday.cashCount).toBe(1);
+    expect(colToday.upiCount).toBe(1);
+    expect(colToday.cardCount).toBe(0);
+    expect(colToday.cashPaise).toBe(cashSale.invoice!.grandTotalPaise);
+    expect(colToday.upiPaise).toBe(upiSale.invoice!.grandTotalPaise);
+    expect(colToday.productsBought[0]?.qtyBought).toBe(10);
+
+    const colTenYears = computeStoreCollectionsAnalytics(state, {
+      mode: 'TEN_YEARS',
+      singleDate: todayKey,
+      fromDate: todayKey,
+      toDate: todayKey,
+    });
+    expect(colTenYears.billsCount).toBe(2);
+    expect(colTenYears.yearlyBreakdown).toHaveLength(10);
+  });
+
+  it('supports price/offer overrides cleanly and enforces refund application photo & legitimacy checks', () => {
+    let state = createAdminProvisionedWorkspace();
+    const milk = resolveProductByScan(state, '890000000001')!;
+
+    // Increase unit price (e.g. ₹72 -> ₹90) and change GST slab cleanly (e.g. 5%) with 10% offer during billing
+    const sale = commitCheckout(state, {
+      idempotencyKey: 'idem_offer_override',
+      items: [
+        {
+          productId: milk.id,
+          sku: milk.sku,
+          barcode: milk.barcode,
+          name: milk.name,
+          gstRatePct: 5,
+          gstEdited: true,
+          unitPricePaise: 9000,
+          priceEdited: true,
+          offerLabel: 'Combo Offer',
+          qty: 2,
+          discountPct: 10,
+          priceVersion: milk.priceVersion,
+        },
+      ],
+      paymentMethod: 'CASH',
+      cashTenderedPaise: 20000,
+    });
+    expect(sale.ok).toBe(true);
+    expect(sale.invoice!.grandTotalPaise).toBe(16200);
+    expect(sale.invoice!.lines[0].gstRatePct).toBe(5);
+    expect(sale.invoice!.cgstTotalPaise + sale.invoice!.sgstTotalPaise).toBeGreaterThan(0);
+    state = sale.state;
+
+    // Submit refund application with photo proof
+    const app1 = submitRefundApplication(state, {
+      saleId: sale.invoice!.id,
+      itemsToReturn: [{ productId: milk.id, qty: 1 }],
+      reason: 'Damaged seal',
+      proofImageUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    expect(app1.ok).toBe(true);
+    state = app1.state;
+    expect(state.refundApplications).toHaveLength(1);
+    expect(state.refundApplications![0].status).toBe('PENDING_REVIEW');
+
+    // Accept after legitimacy check -> restocks 1 unit cleanly
+    const acc = decideRefundApplication(state, {
+      applicationId: app1.application!.id,
+      decision: 'ACCEPTED',
+      legitimacyCheckNote: 'Verified broken seal photo',
+    });
+    expect(acc.ok).toBe(true);
+    state = acc.state;
+    expect(resolveProductByScan(state, '890000000001')?.stockQty).toBe(19);
+    expect(state.refundApplications![0].status).toBe('ACCEPTED');
+    expect(state.returns).toHaveLength(1);
+
+    // Second claim rejected as illegitimate -> zero stock or refund changes
+    const app2 = submitRefundApplication(state, {
+      saleId: sale.invoice!.id,
+      itemsToReturn: [{ productId: milk.id, qty: 1 }],
+      reason: 'Claim without proof',
+    });
+    expect(app2.ok).toBe(true);
+    const rej = decideRefundApplication(app2.state, {
+      applicationId: app2.application!.id,
+      decision: 'REJECTED',
+      legitimacyCheckNote: 'No proof & used item',
+    });
+    expect(rej.ok).toBe(true);
+    expect(resolveProductByScan(rej.state, '890000000001')?.stockQty).toBe(19);
+    expect(rej.state.refundApplications![0].status).toBe('REJECTED');
+  });
+
+  it('supports custom restock quantities with inline MRP/GST/price edits and generates Vijetha/Ratnadeep style tax invoice HTML', () => {
+    let state = createAdminProvisionedWorkspace();
+    const milk = resolveProductByScan(state, '890000000001')!;
+
+    const adj = adjustProductStockAndPrice(state, {
+      productId: milk.id,
+      stockDelta: 35,
+      newSellingPricePaise: 8500,
+      newMrpPaise: 9500,
+      newGstRatePct: 12,
+      reason: 'RESTOCK_AND_PRICE_EDIT',
+    });
+    expect(adj.ok).toBe(true);
+    state = adj.state;
+
+    const updatedMilk = resolveProductByScan(state, '890000000001')!;
+    expect(updatedMilk.stockQty).toBe(55);
+    expect(updatedMilk.sellingPricePaise).toBe(8500);
+    expect(updatedMilk.mrpPaise).toBe(9500);
+    expect(updatedMilk.gstRatePct).toBe(12);
+
+    const sale = commitCheckout(state, {
+      idempotencyKey: 'idem_fancy_bill',
+      items: [
+        {
+          productId: updatedMilk.id,
+          sku: updatedMilk.sku,
+          barcode: updatedMilk.barcode,
+          name: updatedMilk.name,
+          gstRatePct: updatedMilk.gstRatePct,
+          unitPricePaise: updatedMilk.sellingPricePaise,
+          qty: 3,
+          discountPct: 10,
+          offerLabel: 'Store Offer',
+          priceVersion: updatedMilk.priceVersion,
+        },
+      ],
+      paymentMethod: 'CASH',
+      cashTenderedPaise: 30000,
+    });
+    expect(sale.ok).toBe(true);
+
+    const html = buildSaleReceiptHtml(sale.invoice!, {
+      storeName: 'Org Alpha',
+      legalName: 'Org Alpha Retail Pvt Ltd',
+      gstin: '29ALPHA1234K1Z5',
+      branchName: 'Main Branch',
+      branchAddress: 'MG Road',
+      city: 'Bengaluru',
+    });
+    expect(html).toContain('Tax Invoice');
+    expect(html).toContain('29ALPHA1234K1Z5');
+    expect(html).toContain('GST Tax Breakup');
+    expect(html).toContain('CGST');
+    expect(html).toContain('SGST');
+    expect(html).toContain('You Saved');
+    expect(html).toContain('HSN');
+    expect(html).not.toContain('Alpha Owner');
   });
 });

@@ -18,22 +18,15 @@ NexBill is a multi-tenant, offline-capable Retail Operating System built around 
 - **Non-Destructive Returns, Procurement & Risk Guard (`src/components/PaymentsRiskWorkspace.tsx`, `src/components/InventoryProcurementWorkspace.tsx`)**:
   - Completed sales are never hard-deleted; returns issue reversal records and `RETURN_RESTOCK` entries in the append-only stock ledger.
   - Purchase orders & Goods Receipts (`GRN`) increment stock atomically.
-  - Manager approval PIN overrides (`1234` in Demo Mart) and Risk Guard anomaly review queue.
+  - Manager approval PIN overrides and Risk Guard anomaly review queue.
 - **PostgreSQL Multi-Tenant Schema & RLS (`database/migrations/001_nexbill_core_schema.sql`)** and **Windows Electron Shell (`electron/main.cjs`)**.
 
-## Demo Credentials (Ready Out of the Box)
+## Store, Credential & Supabase Cloud Sync
 
-### Retail OS Portal (`http://localhost:5173`)
-| Role | Username / Email | Password | Cashier Counter PIN (`DEM1`) |
-| --- | --- | --- | --- |
-| Demo Store Owner | `demo` (or `demo@nexbill.app`) | `demo123` | `1111` |
-| Demo Cashier | `cashier` (or `cashier@nexbill.app`) | `cashier123` | `2222` |
-
-Starter scannable demo barcodes in `NexBill Demo Mart`: `8901001` – `8901006`, plus inline **Quick-Add** in POS for any new barcode.
-
-### Standalone Admin Portal (`http://localhost:5174`)
-- **Email**: `superadmin@nexbill.app`
-- **Password**: `NexAdmin@2026`
+1. Run [002_supabase_cloud_sync.sql](database/migrations/002_supabase_cloud_sync.sql) once inside your Supabase Dashboard **SQL Editor**.
+2. Open [.env](.env) (copied from [.env.example](.env.example)) and paste your `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+3. Start the local sync API (`npm run store:api`, port `4310`), standalone Admin Portal (`npm run admin:web`, port `5174`), and Retail OS (`npm run dev`, port `5173`) — changes mirror live to your Supabase PostgreSQL database while keeping offline local billing resilient.
+4. Sign into the **Standalone Admin Portal** (`superadmin@nexbill.app` / `NexAdmin@2026`) to create stores, branches, and staff credentials, then sign into **NexBill Retail OS** with your Admin-issued account.
 
 ## Running Locally
 

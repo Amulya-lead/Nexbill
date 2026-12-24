@@ -1,25 +1,36 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   CheckCircle2,
   Download,
+  ImagePlus,
   Minus,
   PackageCheck,
   PackagePlus,
+  Pencil,
   Plus,
   PlusCircle,
+  RefreshCw,
   Search,
+  Sparkles,
+  Trash2,
   Truck,
   X,
 } from 'lucide-react';
 import { formatINR } from '../core/money';
+import { isPlaceholderArtUrl, resolveProductImage } from '../core/productArt';
+import {
+  useAutoUpgradeCatalogPhotos,
+  useLiveProductPhotoPreview,
+} from '../core/useProductPhoto';
 import {
   addProduct,
   addSupplier,
   adjustProductStockAndPrice,
   createPurchaseOrder,
+  deleteProduct,
   receivePurchaseOrder,
 } from '../core/retailStore';
 import type { NexBillState, Product } from '../core/types';
@@ -37,22 +48,16 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
   const [showAddProduct, setShowAddProduct] = useState(false);
 
   const [pName, setPName] = useState('');
-  const [pSku, setPSku] = useState('');
   const [pBarcode, setPBarcode] = useState('');
   const [pCategory, setPCategory] = useState<Product['category']>('Fresh & Dairy');
-  const [pUnit, setPUnit] = useState('Pack');
-  const [pHsn, setPHsn] = useState('');
+  const [pSellRupees, setPSellRupees] = useState('');
+  const [pStockQty, setPStockQty] = useState(25);
+  const [pCustomPhoto, setPCustomPhoto] = useState<string | null>(null);
   const [pGst, setPGst] = useState<0 | 5 | 12 | 18>(5);
   const [pMrpRupees, setPMrpRupees] = useState('');
-  const [pSellRupees, setPSellRupees] = useState('');
-  const [pCostRupees, setPCostRupees] = useState('');
-  const [pStockQty, setPStockQty] = useState(25);
-  const [pReorder, setPReorder] = useState(5);
-  const [pBatch, setPBatch] = useState('');
-  const [pExpiry, setPExpiry] = useState('2027-12-31');
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
 
   const [supName, setSupName] = useState('');
-  const [supGstin, setSupGstin] = useState('');
   const [supPhone, setSupPhone] = useState('');
   const [supLeadDays, setSupLeadDays] = useState(2);
 
@@ -60,6 +65,13 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
   const [selectedProductId, setSelectedProductId] = useState('');
   const [orderQty, setOrderQty] = useState(20);
   const [stockSearch, setStockSearch] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [restockDraftById, setRestockDraftById] = useState<Record<string, string>>({});
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [editRestockDelta, setEditRestockDelta] = useState('0');
+  const [editSellRupees, setEditSellRupees] = useState('');
+  const [editMrpRupees, setEditMrpRupees] = useState('');
+  const [editGstRate, setEditGstRate] = useState<0 | 5 | 12 | 18>(5);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const branchProducts = state.products.filter(
@@ -71,11 +83,11 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
     return branchProducts.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
-        p.hsnCode.toLowerCase().includes(q),
+        p.category.toLowerCase().includes(q),
     );
   }, [branchProducts, stockSearch]);
+
   const tenantSuppliers = state.suppliers.filter((s) => s.tenantId === state.activeTenantId);
   const branchPOs = state.purchaseOrders.filter(
     (p) => p.tenantId === state.activeTenantId && p.branchId === state.activeBranchId,
@@ -84,38 +96,62 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
     (l) => l.tenantId === state.activeTenantId && l.branchId === state.activeBranchId,
   );
 
+  const {
+    previewImage: livePreviewImage,
+    isRealPhoto: isPreviewRealPhoto,
+    isSearching: isSearchingPhoto,
+    suggestedName: barcodeSuggestedName,
+    nextPhotoVariant,
+  } = useLiveProductPhotoPreview(pName, pCategory, pBarcode, pCustomPhoto);
+
+  useAutoUpgradeCatalogPhotos(branchProducts, state, onUpdateState);
+
+  useEffect(() => {
+    if (!pName.trim() && barcodeSuggestedName) {
+      setPName(barcodeSuggestedName);
+    }
+  }, [barcodeSuggestedName, pName]);
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setPCustomPhoto(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleAddProduct = (e: React.FormEvent) => {
     e.preventDefault();
+    const barcodeValue = pBarcode.trim() || `${Math.floor(89010000 + Math.random() * 8999999)}`;
+    const sellPaise = Math.round(Number(pSellRupees) * 100);
+    const mrpPaise = Math.round(Number(pMrpRupees || pSellRupees) * 100);
     const res = addProduct(state, {
       name: pName,
-      sku: pSku,
-      barcode: pBarcode,
+      barcode: barcodeValue,
       category: pCategory,
-      unit: pUnit,
-      hsnCode: pHsn,
       gstRatePct: pGst,
-      mrpPaise: Math.round(Number(pMrpRupees) * 100),
-      sellingPricePaise: Math.round(Number(pSellRupees || pMrpRupees) * 100),
-      costPricePaise: Math.round(Number(pCostRupees || 0) * 100),
+      mrpPaise,
+      sellingPricePaise: sellPaise,
       stockQty: pStockQty,
-      reorderLevel: pReorder,
-      batchNo: pBatch,
-      expiryDate: pExpiry,
-      supplierId: tenantSuppliers[0]?.id,
+      imageUrl: livePreviewImage,
     });
     if (!res.ok) {
       setNotice({ type: 'err', text: res.error ?? 'Could not add product.' });
       return;
     }
     onUpdateState(res.state);
-    setNotice({ type: 'ok', text: `Added "${res.product?.name}" to branch stock.` });
+    setNotice({
+      type: 'ok',
+      text: `Added "${res.product?.name}" to your shelf.`,
+    });
     setPName('');
-    setPSku('');
     setPBarcode('');
-    setPMrpRupees('');
     setPSellRupees('');
-    setPCostRupees('');
-    setPBatch('');
+    setPMrpRupees('');
+    setPStockQty(25);
+    setPCustomPhoto(null);
     setShowAddProduct(false);
   };
 
@@ -123,50 +159,125 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
     const res = adjustProductStockAndPrice(state, {
       productId,
       stockDelta: delta,
-      reason: delta > 0 ? 'SHELF-ADD' : 'SHELF-DEDUCT',
+      reason: 'MANUAL-ADJUST',
+    });
+    if (res.ok) {
+      onUpdateState(res.state);
+    } else if (res.error) {
+      setNotice({ type: 'err', text: res.error });
+    }
+  };
+
+  const handleCustomRestock = (product: Product) => {
+    const raw = restockDraftById[product.id] ?? '10';
+    const qty = Math.trunc(Number(raw));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setNotice({ type: 'err', text: `Enter a valid restock quantity for "${product.name}".` });
+      return;
+    }
+    const res = adjustProductStockAndPrice(state, {
+      productId: product.id,
+      stockDelta: qty,
+      reason: 'RESTOCK_CHOSEN_QTY',
     });
     if (!res.ok) {
-      setNotice({ type: 'err', text: res.error ?? 'Could not update stock.' });
+      setNotice({ type: 'err', text: res.error ?? 'Could not restock item.' });
       return;
     }
     onUpdateState(res.state);
+    setNotice({
+      type: 'ok',
+      text: `Added +${qty} unit(s) to "${product.name}" (New stock: ${product.stockQty + qty}).`,
+    });
+  };
+
+  const openEditRow = (product: Product) => {
+    if (editingProductId === product.id) {
+      setEditingProductId(null);
+      return;
+    }
+    setEditingProductId(product.id);
+    setEditRestockDelta(restockDraftById[product.id] ?? '0');
+    setEditSellRupees((product.sellingPricePaise / 100).toFixed(2));
+    setEditMrpRupees((product.mrpPaise / 100).toFixed(2));
+    setEditGstRate(product.gstRatePct);
+  };
+
+  const handleSaveProductEdit = (product: Product) => {
+    const parsedDelta = Math.trunc(Number(editRestockDelta || '0'));
+    const parsedSellPaise = Math.round(Number(editSellRupees) * 100);
+    const parsedMrpPaise = Math.round(Number(editMrpRupees) * 100);
+    if (!Number.isFinite(parsedSellPaise) || parsedSellPaise <= 0) {
+      setNotice({ type: 'err', text: 'Enter a valid Selling Price above ₹0.' });
+      return;
+    }
+    const res = adjustProductStockAndPrice(state, {
+      productId: product.id,
+      stockDelta: Number.isFinite(parsedDelta) ? parsedDelta : 0,
+      newSellingPricePaise: parsedSellPaise,
+      newMrpPaise:
+        Number.isFinite(parsedMrpPaise) && parsedMrpPaise > 0
+          ? Math.max(parsedSellPaise, parsedMrpPaise)
+          : Math.max(product.mrpPaise, parsedSellPaise),
+      newGstRatePct: editGstRate,
+      reason: 'RESTOCK_AND_PRICE_EDIT',
+    });
+    if (!res.ok) {
+      setNotice({ type: 'err', text: res.error ?? 'Could not update product.' });
+      return;
+    }
+    onUpdateState(res.state);
+    setEditingProductId(null);
+    setNotice({
+      type: 'ok',
+      text: `Updated "${product.name}" — Price ${formatINR(parsedSellPaise)}, GST ${editGstRate}%${
+        parsedDelta !== 0 ? `, Stock ${parsedDelta > 0 ? `+${parsedDelta}` : parsedDelta}` : ''
+      }.`,
+    });
+  };
+
+  const handleDeleteProduct = (productId: string, productName: string) => {
+    const res = deleteProduct(state, productId, 'Deleted from Products & Stock');
+    setConfirmDeleteId(null);
+    if (!res.ok) {
+      setNotice({ type: 'err', text: res.error ?? 'Could not delete item.' });
+      return;
+    }
+    onUpdateState(res.state);
+    setNotice({
+      type: 'ok',
+      text: `Deleted "${productName}". This deletion has been permanently recorded in the Malpractices & Deletions audit log.`,
+    });
   };
 
   const handleExportInventoryCsv = () => {
-    if (!branchProducts.length) {
-      setNotice({ type: 'err', text: 'Add products first before exporting CSV.' });
-      return;
-    }
-    const headers = ['SKU', 'Barcode', 'Name', 'Category', 'HSN', 'GST%', 'Selling_INR', 'Stock', 'Batch', 'Expiry'];
+    if (!branchProducts.length) return;
+    const headers = ['Barcode', 'Name', 'Category', 'Price', 'StockQty'];
     const rows = branchProducts.map((p) => [
-      p.sku,
       p.barcode,
       `"${p.name.replace(/"/g, '""')}"`,
       p.category,
-      p.hsnCode,
-      p.gstRatePct,
       (p.sellingPricePaise / 100).toFixed(2),
       p.stockQty,
-      p.batchNo,
-      p.expiryDate,
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nexbill-inventory-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `nexbill-products-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
     URL.revokeObjectURL(url);
+    setNotice({ type: 'ok', text: `Exported ${branchProducts.length} product(s).` });
   };
 
   const handleAddSupplier = (e: React.FormEvent) => {
     e.preventDefault();
     const res = addSupplier(state, {
       name: supName,
-      gstin: supGstin,
-      leadTimeDays: supLeadDays,
+      gstin: '',
       contactPhone: supPhone,
+      leadTimeDays: supLeadDays,
     });
     if (!res.ok) {
       setNotice({ type: 'err', text: res.error ?? 'Could not add supplier.' });
@@ -175,7 +286,6 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
     onUpdateState(res.state);
     setSelectedSupplierId(res.supplier?.id ?? '');
     setSupName('');
-    setSupGstin('');
     setSupPhone('');
     setNotice({ type: 'ok', text: `Added supplier "${res.supplier?.name}".` });
   };
@@ -184,7 +294,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
     const res = receivePurchaseOrder(state, poId);
     if (res.ok) {
       onUpdateState(res.state);
-      setNotice({ type: 'ok', text: 'New stock received and added to shelf counts.' });
+      setNotice({ type: 'ok', text: 'Stock received and added to store shelf.' });
     }
   };
 
@@ -197,40 +307,42 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
       ? selectedProductId
       : branchProducts[0]?.id;
     if (!supplierId || !productId) {
-      setNotice({ type: 'err', text: 'Add at least one supplier and one product first.' });
+      setNotice({ type: 'err', text: 'Add at least one supplier and one item first.' });
       return;
     }
     const res = createPurchaseOrder(state, supplierId, productId, orderQty);
     if (res.ok) {
       onUpdateState(res.state);
-      setNotice({ type: 'ok', text: 'Supplier purchase order created.' });
+      setNotice({ type: 'ok', text: 'Restock order placed with supplier.' });
     }
   };
 
   return (
     <div className="space-y-5">
-      <div className="nex-panel p-5 border-l-[3px] border-l-[#bf430a] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="nex-panel bg-white border-l-4 border-l-[#C2440F] p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#bf430a]">
-            Inventory Control
-          </span>
-          <h2 className="mt-0.5 font-display text-lg font-semibold text-[#071226]">
-            Products, Shelf Stock &amp; Suppliers
+          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#C2440F]">
+            Catalog &amp; Branch Shelf
+          </p>
+          <h2 className="mt-0.5 font-serif-editorial text-xl font-normal text-[#0A1428]">
+            Products &amp; Stock
           </h2>
-          <p className="text-xs text-[#5c6c87] mt-0.5">
-            Manage store SKUs, batch expiries, live stock counts, and supplier orders.
+          <p className="text-xs text-[#47526B] mt-0.5">
+            Add items with auto-generated product visuals, scan barcodes, and update shelf quantities.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportInventoryCsv}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#dfd5ca] bg-white px-3.5 py-2 text-xs font-semibold text-[#071226] hover:border-[#bf430a] cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5 text-[#bf430a]" />
-            Export CSV
-          </button>
+          {branchProducts.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportInventoryCsv}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] px-3.5 py-2 text-xs font-semibold text-[#0A1428] hover:border-[#C2440F] hover:text-[#C2440F] transition-colors cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5 text-[#C2440F]" />
+              Export
+            </button>
+          )}
 
           <button
             type="button"
@@ -244,11 +356,11 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
             Add Product
           </button>
 
-          <div className="flex flex-wrap gap-0.5 rounded-lg border border-[#e4dcd3] bg-[#f8f5f0] p-0.5">
+          <div className="flex flex-wrap gap-0.5 rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] p-0.5">
             {[
-              { id: 'balances' as const, label: `Stock (${branchProducts.length})` },
-              { id: 'ledger' as const, label: `History (${branchLedger.length})` },
-              { id: 'procurement' as const, label: `Suppliers & POs (${branchPOs.length})` },
+              { id: 'balances' as const, label: `Items (${branchProducts.length})` },
+              { id: 'ledger' as const, label: `Activity (${branchLedger.length})` },
+              { id: 'procurement' as const, label: `Suppliers (${tenantSuppliers.length})` },
             ].map((t) => (
               <button
                 key={t.id}
@@ -256,8 +368,8 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                 onClick={() => setSubTab(t.id)}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   subTab === t.id
-                    ? 'bg-white text-[#bf430a] shadow-xs'
-                    : 'text-[#5d6b83] hover:text-[#071226]'
+                    ? 'bg-[#C2440F] text-white shadow-xs'
+                    : 'text-[#47526B] hover:text-[#0A1428]'
                 }`}
               >
                 {t.label}
@@ -269,7 +381,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
 
       {notice && (
         <div
-          className={`flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs font-semibold ${
+          className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-xs font-semibold animate-card-enter ${
             notice.type === 'ok'
               ? 'border-[#bde3cf] bg-[#effaf4] text-[#13694b]'
               : 'border-[#f4c0c0] bg-[#fef3f3] text-[#b91c1c]'
@@ -291,9 +403,12 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
           className="nex-panel bg-[#faf7f2] p-6 space-y-4 animate-card-enter"
         >
           <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-bold text-[#071226]">
-              Add New Product to Branch Catalogue
-            </h3>
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#bf430a]" />
+              <h3 className="font-display text-base font-bold text-[#071226]">
+                Add Store Item
+              </h3>
+            </div>
             <button
               type="button"
               onClick={() => setShowAddProduct(false)}
@@ -303,177 +418,164 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="block text-xs sm:col-span-2">
-              <span className="font-semibold text-[#3f5273]">Product Name *</span>
-              <input
-                type="text"
-                required
-                value={pName}
-                onChange={(e) => setPName(e.target.value)}
-                placeholder="Item title & pack size"
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 text-xs text-[#071226] focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Category</span>
-              <select
-                value={pCategory}
-                onChange={(e) => setPCategory(e.target.value as Product['category'])}
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 text-xs font-semibold text-[#071226] focus:border-[#bf430a] focus:outline-none"
-              >
-                <option value="Fresh & Dairy">Fresh & Dairy</option>
-                <option value="Staples & Grains">Staples & Grains</option>
-                <option value="Beverages">Beverages</option>
-                <option value="Snacks & Bakery">Snacks & Bakery</option>
-                <option value="Personal Care">Personal Care</option>
-                <option value="Home Essentials">Home Essentials</option>
-              </select>
-            </label>
-          </div>
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-12 items-center">
+            {/* Live Real Product Photo Preview */}
+            <div className="md:col-span-4 rounded-xl border border-[#e4dcd3] bg-white p-3.5 space-y-2.5">
+              <div className="relative h-32 w-full overflow-hidden rounded-lg border border-[#EFE6DC] bg-white">
+                <img
+                  src={livePreviewImage}
+                  alt={pName || 'Product preview'}
+                  className={`h-full w-full transition-transform duration-300 hover:scale-[1.03] ${
+                    isPreviewRealPhoto ? 'object-contain p-2 bg-white' : 'object-cover'
+                  }`}
+                />
+                {isSearchingPhoto && (
+                  <span className="absolute bottom-2 right-2 rounded-full bg-white/95 border border-[#EBE3D8] px-2.5 py-0.5 text-[10px] font-semibold text-[#C2440F] shadow-2xs">
+                    Finding photo...
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                <span className="font-medium text-[#5d6b83] truncate">
+                  {pName.trim() || 'Live Preview'}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {pName.trim().length >= 2 && !pCustomPhoto && (
+                    <button
+                      type="button"
+                      onClick={nextPhotoVariant}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#dfd5ca] bg-[#faf7f2] px-2 py-1 font-semibold text-[#071226] hover:border-[#bf430a] cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3 text-[#bf430a]" />
+                      Next
+                    </button>
+                  )}
+                  <label className="inline-flex items-center gap-1 rounded-md border border-[#dfd5ca] bg-[#faf7f2] px-2.5 py-1 font-semibold text-[#071226] hover:border-[#bf430a] cursor-pointer">
+                    <ImagePlus className="h-3 w-3 text-[#bf430a]" />
+                    Upload
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handlePhotoUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">SKU Code *</span>
-              <input
-                type="text"
-                required
-                value={pSku}
-                onChange={(e) => setPSku(e.target.value)}
-                placeholder="SKU code"
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Barcode (EAN) *</span>
-              <input
-                type="text"
-                required
-                value={pBarcode}
-                onChange={(e) => setPBarcode(e.target.value)}
-                placeholder="Scan or type barcode"
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Unit</span>
-              <input
-                type="text"
-                value={pUnit}
-                onChange={(e) => setPUnit(e.target.value)}
-                placeholder="Pack / Bottle / Kg"
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">HSN Code</span>
-              <input
-                type="text"
-                value={pHsn}
-                onChange={(e) => setPHsn(e.target.value)}
-                placeholder="HSN"
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-          </div>
+            <div className="md:col-span-8 space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="block text-xs">
+                  <span className="font-semibold text-[#3f5273]">Item Name *</span>
+                  <input
+                    type="text"
+                    required
+                    value={pName}
+                    onChange={(e) => setPName(e.target.value)}
+                    placeholder="e.g. Amul Milk 1L, Basmati Rice..."
+                    className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 text-xs text-[#071226] focus:border-[#bf430a] focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-[#3f5273]">Scan / Type Barcode</span>
+                  <input
+                    type="text"
+                    value={pBarcode}
+                    onChange={(e) => setPBarcode(e.target.value)}
+                    placeholder="Leave blank to auto-assign"
+                    className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
+                  />
+                </label>
+              </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">GST Slab</span>
-              <select
-                value={pGst}
-                onChange={(e) => setPGst(Number(e.target.value) as 0 | 5 | 12 | 18)}
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs font-bold focus:border-[#bf430a] focus:outline-none"
-              >
-                <option value={0}>0%</option>
-                <option value={5}>5%</option>
-                <option value={12}>12%</option>
-                <option value={18}>18%</option>
-              </select>
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">MRP (₹) *</span>
-              <input
-                type="number"
-                required
-                min="0.01"
-                step="0.01"
-                value={pMrpRupees}
-                onChange={(e) => setPMrpRupees(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Selling (₹) *</span>
-              <input
-                type="number"
-                required
-                min="0.01"
-                step="0.01"
-                value={pSellRupees}
-                onChange={(e) => setPSellRupees(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Cost (₹)</span>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={pCostRupees}
-                onChange={(e) => setPCostRupees(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Opening Qty *</span>
-              <input
-                type="number"
-                min={0}
-                value={pStockQty}
-                onChange={(e) => setPStockQty(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Reorder Alert</span>
-              <input
-                type="number"
-                min={0}
-                value={pReorder}
-                onChange={(e) => setPReorder(Number(e.target.value))}
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-          </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label className="block text-xs">
+                  <span className="font-semibold text-[#3f5273]">Selling Price (₹) *</span>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={pSellRupees}
+                    onChange={(e) => setPSellRupees(e.target.value)}
+                    placeholder="0.00"
+                    className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs font-semibold focus:border-[#bf430a] focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-[#3f5273]">Stock Quantity *</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={pStockQty}
+                    onChange={(e) => setPStockQty(Number(e.target.value))}
+                    className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs font-semibold focus:border-[#bf430a] focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-[#3f5273]">Category</span>
+                  <select
+                    value={pCategory}
+                    onChange={(e) => setPCategory(e.target.value as Product['category'])}
+                    className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 text-xs font-semibold text-[#071226] focus:border-[#bf430a] focus:outline-none"
+                  >
+                    <option value="Fresh & Dairy">Fresh & Dairy</option>
+                    <option value="Staples & Grains">Staples & Grains</option>
+                    <option value="Beverages">Beverages</option>
+                    <option value="Snacks & Bakery">Snacks & Bakery</option>
+                    <option value="Personal Care">Personal Care</option>
+                    <option value="Home Essentials">Home Essentials</option>
+                  </select>
+                </label>
+              </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 items-end">
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Batch Code</span>
-              <input
-                type="text"
-                value={pBatch}
-                onChange={(e) => setPBatch(e.target.value)}
-                placeholder="Batch identifier"
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="font-semibold text-[#3f5273]">Expiry Date</span>
-              <input
-                type="date"
-                value={pExpiry}
-                onChange={(e) => setPExpiry(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-              />
-            </label>
-            <button
-              type="submit"
-              className="btn-navy rounded-lg py-2.5 text-xs font-semibold cursor-pointer"
-            >
-              Save Product to Shelf
-            </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowMoreOptions((v) => !v)}
+                  className="text-xs font-semibold text-[#5c6c87] hover:text-[#bf430a] cursor-pointer"
+                >
+                  {showMoreOptions ? 'Hide tax options' : 'Optional tax & MRP'}
+                </button>
+                <button
+                  type="submit"
+                  className="btn-burnt rounded-lg px-5 py-2.5 text-xs font-semibold cursor-pointer"
+                >
+                  Save Product to Shelf
+                </button>
+              </div>
+
+              {showMoreOptions && (
+                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#e5ddd4] animate-card-enter">
+                  <label className="block text-xs">
+                    <span className="font-semibold text-[#3f5273]">Tax Slab</span>
+                    <select
+                      value={pGst}
+                      onChange={(e) => setPGst(Number(e.target.value) as 0 | 5 | 12 | 18)}
+                      className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
+                    >
+                      <option value={0}>0% (Tax Free)</option>
+                      <option value={5}>5%</option>
+                      <option value={12}>12%</option>
+                      <option value={18}>18%</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs">
+                    <span className="font-semibold text-[#3f5273]">MRP (₹)</span>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={pMrpRupees}
+                      onChange={(e) => setPMrpRupees(e.target.value)}
+                      placeholder={pSellRupees || 'Optional'}
+                      className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
           </div>
         </form>
       )}
@@ -484,18 +586,17 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
             <div className="py-16 px-6 text-center space-y-3">
               <PackagePlus className="mx-auto h-9 w-9 text-[#bf430a]/60" />
               <h3 className="font-display text-base font-bold text-[#071226]">
-                Your Shelf Catalogue Is Clean
+                Your Shelf Catalogue Is Empty
               </h3>
               <p className="text-xs text-[#5d6b83] max-w-sm mx-auto">
-                Click <strong>Add Product</strong> above to register your real store items,
-                barcodes, and GST rates.
+                Click <strong>Add Product</strong> above (or scan an item in Billing Counter) to add items with generated artwork.
               </p>
             </div>
           ) : (
             <div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eee7df] px-5 py-3.5 bg-[#faf7f2]">
                 <span className="text-xs font-semibold text-[#3f5273]">
-                  Showing {filteredBranchProducts.length} of {branchProducts.length} SKUs
+                  {filteredBranchProducts.length} of {branchProducts.length} items
                 </span>
                 <div className="relative w-full sm:w-64">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7a869c]" />
@@ -503,74 +604,108 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                     type="text"
                     value={stockSearch}
                     onChange={(e) => setStockSearch(e.target.value)}
-                    placeholder="Filter by SKU, barcode, name…"
+                    placeholder="Search name or barcode..."
                     className="w-full rounded-lg border border-[#dfd5ca] bg-white py-1.5 pl-8 pr-3 text-xs text-[#071226] focus:border-[#bf430a] focus:outline-none"
                   />
                 </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-[#f8f5f0] text-[11px] uppercase tracking-wider text-[#647188]">
+                  <thead className="bg-[#FAF6F0] border-b border-[#EBE3D8] text-[11px] uppercase tracking-wider text-[#47526B]">
                     <tr>
-                      <th className="px-5 py-3 font-semibold">Item Code / Barcode</th>
-                      <th className="px-5 py-3 font-semibold">Product</th>
-                      <th className="px-5 py-3 font-semibold">Batch & Expiry</th>
-                      <th className="px-5 py-3 font-semibold">Price (GST)</th>
+                      <th className="px-5 py-3 font-semibold">Item</th>
+                      <th className="px-5 py-3 font-semibold">Barcode</th>
+                      <th className="px-5 py-3 font-semibold">Price</th>
                       <th className="px-5 py-3 font-semibold">Adjust Stock</th>
                       <th className="px-5 py-3 font-semibold">Status</th>
+                      <th className="px-5 py-3 font-semibold text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#eee7df]">
                     {filteredBranchProducts.map((p) => {
                       const low = p.stockQty <= p.reorderLevel;
                       return (
-                        <tr key={p.id} className="hover:bg-[#faf7f2]/70">
-                          <td className="px-5 py-3 font-mono-num">
-                            <div className="font-bold text-[#071226]">{p.sku}</div>
-                            <div className="text-[11px] text-[#7a869c]">{p.barcode}</div>
-                          </td>
+                        <React.Fragment key={p.id}>
+                          <tr className="hover:bg-[#faf7f2]/70 transition-colors">
                           <td className="px-5 py-3">
-                            <div className="font-bold text-[#071226]">{p.name}</div>
-                            <div className="text-[11px] text-[#647188]">
-                              {p.category} · HSN {p.hsnCode}
+                            <div className="flex items-center gap-3">
+                              <img
+                                src={resolveProductImage(p)}
+                                alt={p.name}
+                                className={`h-10 w-12 rounded-lg border border-[#eee7df] shrink-0 ${
+                                  isPlaceholderArtUrl(p.imageUrl)
+                                    ? 'object-cover'
+                                    : 'object-contain bg-white p-0.5'
+                                }`}
+                              />
+                              <div>
+                                <div className="font-bold text-[#071226]">{p.name}</div>
+                                <div className="text-[11px] text-[#647188]">{p.category}</div>
+                              </div>
                             </div>
                           </td>
-                          <td className="px-5 py-3 font-mono-num">
-                            <div className="font-semibold text-[#071226]">{p.batchNo}</div>
-                            <div className="text-[11px] text-[#647188]">Exp {p.expiryDate}</div>
-                          </td>
-                          <td className="px-5 py-3 font-mono-num">
-                            <div className="font-bold text-[#071226]">
+                          <td className="px-5 py-3 font-mono-num text-[#4E5968]">{p.barcode}</td>
+                          <td className="px-5 py-3">
+                            <div className="font-mono-num font-bold text-[#071226]">
                               {formatINR(p.sellingPricePaise)}
                             </div>
-                            <div className="text-[11px] text-[#647188]">GST {p.gstRatePct}%</div>
+                            <div className="font-mono-num text-[10px] text-[#647188]">
+                              MRP {formatINR(p.mrpPaise)} · GST {p.gstRatePct}%
+                            </div>
                           </td>
                           <td className="px-5 py-3">
-                            <div className="inline-flex items-center gap-2 rounded-lg border border-[#dfd5ca] bg-[#faf7f2] px-2 py-1">
-                              <button
-                                type="button"
-                                onClick={() => handleQuickAdjust(p.id, -1)}
-                                className="rounded p-1 hover:bg-white text-[#071226] cursor-pointer"
-                              >
-                                <Minus className="h-3 w-3" />
-                              </button>
-                              <span className="font-mono-num text-sm font-extrabold text-[#071226] min-w-[2ch] text-center">
-                                {p.stockQty}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleQuickAdjust(p.id, 1)}
-                                className="rounded p-1 hover:bg-white text-[#bf430a] cursor-pointer"
-                              >
-                                <Plus className="h-3 w-3" />
-                              </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="inline-flex items-center gap-1 rounded-lg border border-[#dfd5ca] bg-[#faf7f2] px-1.5 py-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdjust(p.id, -1)}
+                                  aria-label={`Decrease stock for ${p.name}`}
+                                  className="rounded p-0.5 hover:bg-white text-[#071226] cursor-pointer"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="font-mono-num text-sm font-extrabold text-[#071226] min-w-[2.4ch] text-center">
+                                  {p.stockQty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdjust(p.id, 1)}
+                                  aria-label={`Increase stock for ${p.name}`}
+                                  className="rounded p-0.5 hover:bg-white text-[#bf430a] cursor-pointer"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  aria-label={`Restock quantity for ${p.name}`}
+                                  value={restockDraftById[p.id] ?? '10'}
+                                  onChange={(e) =>
+                                    setRestockDraftById((prev) => ({
+                                      ...prev,
+                                      [p.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-16 rounded-lg border border-[#dfd5ca] bg-white px-2 py-1 font-mono-num text-xs font-bold text-[#071226]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleCustomRestock(p)}
+                                  className="rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-2.5 py-1 text-[11px] font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                                >
+                                  + Restock
+                                </button>
+                              </div>
                             </div>
                           </td>
                           <td className="px-5 py-3">
                             {low ? (
                               <span className="inline-flex items-center gap-1 rounded bg-[#fef3c7] px-2.5 py-0.5 text-[11px] font-bold text-[#b45309]">
                                 <AlertTriangle className="h-3 w-3" />
-                                Low ({p.reorderLevel})
+                                Low Stock
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 rounded bg-[#ecfdf5] px-2.5 py-0.5 text-[11px] font-bold text-[#157f5c]">
@@ -578,7 +713,185 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                               </span>
                             )}
                           </td>
+                          <td className="px-5 py-3 text-right">
+                            {confirmDeleteId === p.id ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteProduct(p.id, p.name)}
+                                  className="rounded-md bg-[#b91c1c] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#991b1b] cursor-pointer"
+                                >
+                                  Confirm Delete
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="rounded-md border border-[#EBE3D8] bg-white px-2 py-1 text-[11px] font-semibold text-[#47526B] cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditRow(p)}
+                                  aria-label={`Edit ${p.name}`}
+                                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                                    editingProductId === p.id
+                                      ? 'border-[#C2440F] bg-[#FFF4EC] text-[#C2440F]'
+                                      : 'border-[#EBE3D8] bg-white text-[#0A1428] hover:border-[#C2440F] hover:text-[#C2440F]'
+                                  }`}
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(p.id)}
+                                  aria-label={`Delete ${p.name}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#f2c9c9] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#b91c1c] hover:bg-[#fef2f2] transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </td>
                         </tr>
+                        {editingProductId === p.id && (
+                          <tr className="bg-[#FAF6F0]">
+                            <td colSpan={6} className="px-5 py-4 border-t border-[#EBE3D8]">
+                              <div className="rounded-xl border border-[#F2CDB3] bg-white p-4 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#C2440F]">
+                                      Edit Stock Quantity &amp; Pricing
+                                    </span>
+                                    <h4 className="text-sm font-bold text-[#0A1428]">
+                                      {p.name} · Current Stock: {p.stockQty} {p.unit}
+                                    </h4>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingProductId(null)}
+                                    className="rounded-lg border border-[#EBE3D8] p-1 text-[#47526B] hover:text-[#0A1428] cursor-pointer"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+                                  <div>
+                                    <label className="block font-semibold text-[#0A1428]">
+                                      Restock / Change Qty
+                                      <input
+                                        type="number"
+                                        value={editRestockDelta}
+                                        onChange={(e) => setEditRestockDelta(e.target.value)}
+                                        placeholder="e.g. 25 or -5"
+                                        className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
+                                      />
+                                    </label>
+                                    <div className="mt-1.5 flex flex-wrap gap-1">
+                                      {[5, 10, 25, 50, 100].map((preset) => (
+                                        <button
+                                          key={preset}
+                                          type="button"
+                                          onClick={() => setEditRestockDelta(String(preset))}
+                                          className={`rounded border px-2 py-0.5 font-mono-num text-[10px] font-bold cursor-pointer ${
+                                            editRestockDelta === String(preset)
+                                              ? 'border-[#C2440F] bg-[#C2440F] text-white'
+                                              : 'border-[#EBE3D8] bg-[#FAF6F0] text-[#0A1428] hover:border-[#C2440F]'
+                                          }`}
+                                        >
+                                          +{preset}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+
+                                  <label className="block font-semibold text-[#0A1428]">
+                                    Selling Price (₹)
+                                    <input
+                                      type="number"
+                                      min={0.5}
+                                      step="0.01"
+                                      value={editSellRupees}
+                                      onChange={(e) => setEditSellRupees(e.target.value)}
+                                      className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
+                                    />
+                                  </label>
+
+                                  <label className="block font-semibold text-[#0A1428]">
+                                    MRP (₹)
+                                    <input
+                                      type="number"
+                                      min={0.5}
+                                      step="0.01"
+                                      value={editMrpRupees}
+                                      onChange={(e) => setEditMrpRupees(e.target.value)}
+                                      className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
+                                    />
+                                  </label>
+
+                                  <div>
+                                    <span className="block font-semibold text-[#0A1428]">GST Slab (%)</span>
+                                    <div className="mt-1 flex gap-1.5">
+                                      {([0, 5, 12, 18] as const).map((slab) => (
+                                        <button
+                                          key={slab}
+                                          type="button"
+                                          onClick={() => setEditGstRate(slab)}
+                                          className={`flex-1 rounded-lg border py-1.5 font-mono-num text-[11px] font-bold cursor-pointer ${
+                                            editGstRate === slab
+                                              ? 'border-[#C2440F] bg-[#C2440F] text-white'
+                                              : 'border-[#EBE3D8] bg-[#FAF6F0] text-[#0A1428]'
+                                          }`}
+                                        >
+                                          {slab}%
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EBE3D8]">
+                                  <span className="font-mono-num text-[11px] text-[#47526B]">
+                                    Resulting Stock:{' '}
+                                    <strong className="text-[#0A1428]">
+                                      {Math.max(
+                                        0,
+                                        p.stockQty + Math.trunc(Number(editRestockDelta || '0')),
+                                      )}
+                                    </strong>{' '}
+                                    · Price:{' '}
+                                    <strong className="text-[#C2440F]">
+                                      ₹{(Number(editSellRupees) || 0).toFixed(2)}
+                                    </strong>
+                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingProductId(null)}
+                                      className="rounded-lg border border-[#EBE3D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#47526B] cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSaveProductEdit(p)}
+                                      className="btn-burnt rounded-lg px-4 py-1.5 text-xs font-semibold cursor-pointer"
+                                    >
+                                      Save Stock &amp; Price
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        </React.Fragment>
                       );
                     })}
                   </tbody>
@@ -593,36 +906,33 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
         <div className="nex-panel overflow-hidden">
           {branchLedger.length === 0 ? (
             <div className="py-14 px-6 text-center text-xs text-[#647188]">
-              Stock changes from sales, returns, and supplier deliveries will appear here.
+              Stock changes from sales and restocking will appear here.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#f8f5f0] text-[11px] uppercase tracking-wider text-[#647188]">
                   <tr>
-                    <th className="px-5 py-3 font-semibold">Product</th>
+                    <th className="px-5 py-3 font-semibold">Item</th>
                     <th className="px-5 py-3 font-semibold">Activity</th>
                     <th className="px-5 py-3 font-semibold">Change</th>
-                    <th className="px-5 py-3 font-semibold">New Stock</th>
-                    <th className="px-5 py-3 font-semibold">Reference & Staff</th>
+                    <th className="px-5 py-3 font-semibold">Balance</th>
+                    <th className="px-5 py-3 font-semibold">Time</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#eee7df]">
                   {branchLedger.map((entry) => (
                     <tr key={entry.id} className="hover:bg-[#faf7f2]/70">
-                      <td className="px-5 py-3">
-                        <div className="font-bold text-[#071226]">{entry.productName}</div>
-                        <div className="font-mono-num text-[11px] text-[#7a869c]">{entry.sku}</div>
-                      </td>
+                      <td className="px-5 py-3 font-bold text-[#071226]">{entry.productName}</td>
                       <td className="px-5 py-3">
                         <span className="rounded bg-[#f4ece4] px-2 py-0.5 text-[11px] font-bold text-[#7a2b0b]">
                           {entry.reason === 'SALE_DEDUCTION'
-                            ? 'Sold at Counter'
+                            ? 'Sold'
                             : entry.reason === 'GOODS_RECEIPT'
-                              ? 'Stock Received'
+                              ? 'Added / Received'
                               : entry.reason === 'RETURN_RESTOCK'
-                                ? 'Customer Return'
-                                : 'Manual Adjustment'}
+                                ? 'Returned'
+                                : 'Stock Adjusted'}
                         </span>
                       </td>
                       <td className="px-5 py-3 font-mono-num font-bold">
@@ -640,11 +950,8 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                       <td className="px-5 py-3 font-mono-num font-bold text-[#071226]">
                         {entry.balanceAfter}
                       </td>
-                      <td className="px-5 py-3">
-                        <div className="font-mono-num font-semibold text-[#071226]">
-                          {entry.referenceId}
-                        </div>
-                        <div className="text-[11px] text-[#647188]">{entry.actorName}</div>
+                      <td className="px-5 py-3 text-[#647188]">
+                        {new Date(entry.createdAt).toLocaleString()}
                       </td>
                     </tr>
                   ))}
@@ -659,11 +966,11 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="nex-panel p-5 lg:col-span-7 space-y-4">
             <h3 className="font-display text-base font-bold text-[#071226]">
-              Supplier Purchase Orders ({branchPOs.length})
+              Restock Orders ({branchPOs.length})
             </h3>
             {branchPOs.length === 0 ? (
               <p className="text-xs text-[#647188]">
-                No supplier orders placed yet. Add a supplier on the right and create an order.
+                No restock orders yet. Add a supplier on the right to place an order.
               </p>
             ) : (
               <div className="divide-y divide-[#eee7df] rounded-lg border border-[#e4dcd3] bg-white">
@@ -671,42 +978,25 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                   <div key={po.id} className="p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <span className="font-mono-num text-sm font-bold text-[#071226]">
-                          {po.poNumber}
-                        </span>
-                        <p className="text-xs text-[#5d6b83]">{po.supplierName}</p>
+                        <span className="font-bold text-sm text-[#071226]">{po.supplierName}</span>
+                        <p className="text-xs text-[#5d6b83]">
+                          {po.items.map((i) => `${i.orderedQty}× ${i.productName}`).join(', ')}
+                        </p>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono-num text-sm font-bold text-[#071226]">
-                          {formatINR(po.totalCostPaise)}
+                      {po.status === 'ORDERED' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleReceivePO(po.id)}
+                          className="btn-burnt inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                        >
+                          <PackageCheck className="h-3.5 w-3.5" />
+                          Mark Received
+                        </button>
+                      ) : (
+                        <span className="rounded bg-[#ecfdf5] px-2.5 py-1 text-[10px] font-bold text-[#157f5c]">
+                          Received
                         </span>
-                        {po.status === 'ORDERED' ? (
-                          <button
-                            type="button"
-                            onClick={() => handleReceivePO(po.id)}
-                            className="btn-burnt inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                          >
-                            <PackageCheck className="h-3.5 w-3.5" />
-                            Mark Stock Received
-                          </button>
-                        ) : (
-                          <span className="rounded bg-[#ecfdf5] px-2.5 py-1 text-[10px] font-bold text-[#157f5c]">
-                            Received
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="space-y-1 border-t border-[#eee7df] pt-2 text-xs text-[#3f5273]">
-                      {po.items.map((item) => (
-                        <div key={item.productId} className="flex justify-between">
-                          <span>
-                            {item.orderedQty} × {item.productName}
-                          </span>
-                          <span className="font-mono-num">
-                            {formatINR(item.unitCostPaise * item.orderedQty)}
-                          </span>
-                        </div>
-                      ))}
+                      )}
                     </div>
                   </div>
                 ))}
@@ -717,9 +1007,9 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
           <div className="lg:col-span-5 space-y-5">
             <form onSubmit={handleAddSupplier} className="nex-panel p-5 space-y-3">
               <h3 className="font-display text-sm font-bold text-[#071226]">
-                Add Verified Supplier ({tenantSuppliers.length})
+                Add Supplier ({tenantSuppliers.length})
               </h3>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 text-xs">
+              <div className="grid grid-cols-1 gap-2.5 text-xs">
                 <input
                   type="text"
                   required
@@ -728,33 +1018,28 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                   placeholder="Supplier name *"
                   className="rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 text-xs focus:border-[#bf430a] focus:outline-none"
                 />
-                <input
-                  type="text"
-                  value={supGstin}
-                  onChange={(e) => setSupGstin(e.target.value)}
-                  placeholder="GSTIN (optional)"
-                  className="rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-                />
-                <input
-                  type="tel"
-                  value={supPhone}
-                  onChange={(e) => setSupPhone(e.target.value)}
-                  placeholder="Contact phone"
-                  className="rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 text-xs focus:border-[#bf430a] focus:outline-none"
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={supLeadDays}
-                  onChange={(e) => setSupLeadDays(Number(e.target.value))}
-                  placeholder="Lead days"
-                  className="rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
-                />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    type="tel"
+                    value={supPhone}
+                    onChange={(e) => setSupPhone(e.target.value)}
+                    placeholder="Phone"
+                    className="rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 text-xs focus:border-[#bf430a] focus:outline-none"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={supLeadDays}
+                    onChange={(e) => setSupLeadDays(Number(e.target.value))}
+                    placeholder="Delivery days"
+                    className="rounded-lg border border-[#dfd5ca] bg-white px-3 py-2 font-mono-num text-xs focus:border-[#bf430a] focus:outline-none"
+                  />
+                </div>
               </div>
               <button
                 type="submit"
-                className="btn-navy w-full rounded-lg py-2.5 text-xs font-semibold cursor-pointer"
+                className="w-full rounded-lg border border-[#C2440F] bg-[#FFF4EC] py-2.5 text-xs font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors cursor-pointer"
               >
                 Save Supplier
               </button>
@@ -764,67 +1049,56 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
               <div className="flex items-center gap-2">
                 <Truck className="h-4 w-4 text-[#bf430a]" />
                 <h3 className="font-display text-base font-bold text-[#071226]">
-                  Order Stock from Supplier
+                  Order Stock
                 </h3>
               </div>
               <div className="space-y-3 text-xs">
-                <label className="block">
-                  <span className="font-semibold text-[#3f5273]">Supplier</span>
-                  <select
-                    value={
-                      tenantSuppliers.some((s) => s.id === selectedSupplierId)
-                        ? selectedSupplierId
-                        : tenantSuppliers[0]?.id ?? ''
-                    }
-                    onChange={(e) => setSelectedSupplierId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2.5 text-xs font-semibold text-[#071226] focus:border-[#bf430a] focus:outline-none"
-                  >
-                    {tenantSuppliers.length === 0 ? (
-                      <option value="">Add a supplier above first</option>
-                    ) : (
-                      tenantSuppliers.map((sup) => (
-                        <option key={sup.id} value={sup.id}>
-                          {sup.name} ({sup.leadTimeDays}d delivery)
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="font-semibold text-[#3f5273]">Product</span>
-                  <select
-                    value={
-                      branchProducts.some((p) => p.id === selectedProductId)
-                        ? selectedProductId
-                        : branchProducts[0]?.id ?? ''
-                    }
-                    onChange={(e) => setSelectedProductId(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2.5 text-xs font-semibold text-[#071226] focus:border-[#bf430a] focus:outline-none"
-                  >
-                    {branchProducts.length === 0 ? (
-                      <option value="">Add a product first</option>
-                    ) : (
-                      branchProducts.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} (In stock: {p.stockQty})
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="font-semibold text-[#3f5273]">Order Quantity</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={500}
-                    value={orderQty}
-                    onChange={(e) => setOrderQty(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2.5 font-mono-num text-xs font-bold text-[#071226] focus:border-[#bf430a] focus:outline-none"
-                  />
-                </label>
+                <select
+                  value={
+                    tenantSuppliers.some((s) => s.id === selectedSupplierId)
+                      ? selectedSupplierId
+                      : tenantSuppliers[0]?.id ?? ''
+                  }
+                  onChange={(e) => setSelectedSupplierId(e.target.value)}
+                  className="w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2.5 text-xs font-semibold text-[#071226] focus:border-[#bf430a] focus:outline-none"
+                >
+                  {tenantSuppliers.length === 0 ? (
+                    <option value="">Add supplier above first</option>
+                  ) : (
+                    tenantSuppliers.map((sup) => (
+                      <option key={sup.id} value={sup.id}>
+                        {sup.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <select
+                  value={
+                    branchProducts.some((p) => p.id === selectedProductId)
+                      ? selectedProductId
+                      : branchProducts[0]?.id ?? ''
+                  }
+                  onChange={(e) => setSelectedProductId(e.target.value)}
+                  className="w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2.5 text-xs font-semibold text-[#071226] focus:border-[#bf430a] focus:outline-none"
+                >
+                  {branchProducts.length === 0 ? (
+                    <option value="">Add a product first</option>
+                  ) : (
+                    branchProducts.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.stockQty} left)
+                      </option>
+                    ))
+                  )}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={orderQty}
+                  onChange={(e) => setOrderQty(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[#dfd5ca] bg-white px-3 py-2.5 font-mono-num text-xs font-bold text-[#071226] focus:border-[#bf430a] focus:outline-none"
+                />
               </div>
               <button
                 type="submit"
@@ -832,7 +1106,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                 className="btn-burnt w-full rounded-lg py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
               >
                 <PlusCircle className="h-4 w-4" />
-                Place Restock Order
+                Order Restock
               </button>
             </form>
           </div>

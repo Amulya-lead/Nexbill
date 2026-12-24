@@ -296,11 +296,13 @@ export function createEmptyNexBillState(): NexBillState {
     invoices: [],
     stockLedger: [],
     returns: [],
+    refundApplications: [],
     approvals: [],
     riskAlerts: [],
     syncOutbox: [],
     syncInboxProcessedIds: [],
     auditEvents: [],
+    damagedReports: [],
     sequenceCounters: {},
     processedIdempotencyKeys: {},
   };

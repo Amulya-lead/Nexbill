@@ -55,6 +55,9 @@
       "dist/**/*",
       "electron/main.cjs",
       "electron/preload.cjs",
+      "server/store-persistence.cjs",
+      "server/supabase-bridge.cjs",
+      "server/product-image-service.cjs",
       "build/icon.png",
       "build/icon.ico"
     ],

@@ -1,29 +1,30 @@
 @import "tailwindcss";
 
 :root {
-  /* Architectural Warm Alabaster & Burnt Orange Tokens */
-  --bg-canvas: #f7f4ef;
-  --bg-canvas-elevated: #faf8f5;
+  /* Architectural Warm Cream, Deep Navy & Burnt Orange Tokens */
+  --bg-canvas: #fcfaf7;
+  --bg-canvas-elevated: #f7f4ef;
   --bg-surface: #ffffff;
-  --bg-surface-muted: #efeae2;
-  --bg-surface-tint: #fcf7f1;
-  --bg-chrome: #071226;
+  --bg-surface-muted: #f4ebe0;
+  --bg-surface-tint: #fdf6ee;
+  --bg-chrome: #0a1428;
 
-  /* Burnt Terracotta Focal Accent */
-  --terracotta: #bf430a;
-  --terracotta-hover: #a63706;
-  --burnt-600: #bf430a;
+  /* Burnt Orange Focal Accent & Soft Warm Highlight */
+  --terracotta: #c2440f;
+  --terracotta-hover: #a33608;
+  --burnt-600: #c2440f;
+  --soft-orange: #f29a63;
 
   /* Ink & Slate Hierarchy */
-  --ink-950: #071226;
-  --ink-900: #0b1b38;
-  --ink-700: #2c3d5d;
-  --ink-500: #5c6c87;
-  --ink-400: #8794aa;
+  --ink-950: #0a1428;
+  --ink-900: #0d1a33;
+  --ink-700: #2b3854;
+  --ink-500: #47526b;
+  --ink-400: #76839b;
 
-  /* Ultra-Thin Borders */
-  --border-hairline: #e5ddd4;
-  --border-strong: #d5cac0;
+  /* Ultra-Thin Sand Borders */
+  --border-hairline: #ebe3d8;
+  --border-strong: #d8cdc0;
 
   /* Bundled Optical Typography */
   --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -74,57 +75,100 @@ body {
   opacity: 0.02;
 }
 
-/* Crisp Enterprise Surface Cards (No heavy shadows) */
+/* Crisp Enterprise Surface Cards (Warm Sand & Cream Contrast) */
 .nex-panel {
-  background-color: #ffffff;
-  border: 1px solid #e4ddd4;
-  border-radius: 0.5rem;
-  box-shadow: 0 1px 2px rgba(13, 21, 32, 0.03);
-  transition: border-color 180ms ease, box-shadow 180ms ease;
+  background: linear-gradient(180deg, #ffffff 0%, #fffdf9 100%);
+  border: 1px solid #e7dfd4;
+  border-radius: 1rem;
+  box-shadow:
+    0 1px 2px rgba(10, 20, 40, 0.03),
+    0 10px 28px -18px rgba(10, 20, 40, 0.14);
+  transition: border-color 180ms ease, box-shadow 220ms ease, transform 220ms ease;
 }
 
 .nex-panel-hover:hover {
-  border-color: rgba(184, 74, 36, 0.45);
-  box-shadow: 0 4px 12px -6px rgba(13, 21, 32, 0.08);
+  border-color: rgba(194, 68, 15, 0.42);
+  box-shadow:
+    0 2px 6px rgba(10, 20, 40, 0.04),
+    0 16px 32px -18px rgba(194, 68, 15, 0.24);
+  transform: translateY(-2px);
+}
+
+.nex-panel-navy {
+  background: linear-gradient(145deg, #0a1428 0%, #11203d 100%);
+  color: #fcfaf7;
+  border: 1px solid rgba(242, 154, 99, 0.24);
+  border-radius: 0.75rem;
+  box-shadow: 0 12px 30px -16px rgba(10, 20, 40, 0.45);
 }
 
 .nex-card {
   background-color: #ffffff;
-  border: 1px solid #e4ddd4;
-  border-radius: 0.5rem;
-  box-shadow: 0 1px 2px rgba(13, 21, 32, 0.03);
+  border: 1px solid #ebe3d8;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(10, 20, 40, 0.04);
   transition: border-color 180ms ease;
 }
 
 .nex-card-hover:hover {
-  border-color: rgba(184, 74, 36, 0.45);
+  border-color: rgba(194, 68, 15, 0.45);
 }
 
 .nex-card-warm {
-  background-color: #faf8f5;
-  border: 1px solid #e4ddd4;
-  border-radius: 0.5rem;
+  background-color: #f4ebe0;
+  border: 1px solid #ebe3d8;
+  border-radius: 0.75rem;
 }
 
-/* Solid Authoritative Burnt Orange Buttons */
+/* Solid Authoritative Burnt Orange Buttons with Signature Light Sheen */
 .btn-terracotta,
 .btn-burnt {
-  background-color: #bf430a;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #c2440f 0%, #d9531b 100%);
   color: #ffffff;
-  border: 1px solid #a83906;
-  box-shadow: 0 1px 2px rgba(7, 18, 38, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  transition: background-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
+  border: 1px solid #a83908;
+  box-shadow:
+    0 2px 8px rgba(194, 68, 15, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition:
+    background 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-terracotta::after,
+.btn-burnt::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    110deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.32) 50%,
+    transparent 100%
+  );
+  transform: translateX(-160%) skewX(-18deg);
+  transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.btn-terracotta:hover:not(:disabled)::after,
+.btn-burnt:hover:not(:disabled)::after {
+  transform: translateX(320%) skewX(-18deg);
 }
 
 .btn-terracotta:hover:not(:disabled),
 .btn-burnt:hover:not(:disabled) {
-  background-color: #a63706;
-  box-shadow: 0 4px 12px -4px rgba(191, 67, 10, 0.34);
+  background: linear-gradient(135deg, #b23b0b 0%, #cb4914 100%);
+  transform: translateY(-1.5px);
+  box-shadow: 0 14px 28px -12px rgba(194, 68, 15, 0.55);
 }
 
 .btn-terracotta:active:not(:disabled),
 .btn-burnt:active:not(:disabled) {
-  transform: translateY(0);
+  transform: scale(0.985);
 }
 
 .btn-terracotta:disabled,
@@ -134,14 +178,16 @@ body {
 }
 
 .btn-navy {
-  background-color: #0d1520;
-  color: #ffffff;
-  border: 1px solid #080d14;
-  transition: background-color 160ms ease;
+  background-color: #0a1428;
+  color: #fcfaf7;
+  border: 1px solid #162646;
+  transition: background-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
 }
 
 .btn-navy:hover:not(:disabled) {
-  background-color: #1b283b;
+  background-color: #162646;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 18px -10px rgba(10, 20, 40, 0.45);
 }
 
 .btn-navy:disabled {
@@ -190,8 +236,112 @@ body {
   }
 }
 
+@keyframes cartPop {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.96);
+    background-color: #fff4ec;
+  }
+  50% {
+    transform: scale(1.015);
+    background-color: #fff1e6;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    background-color: transparent;
+  }
+}
+
+@keyframes amountPulse {
+  0% {
+    transform: scale(0.96);
+    color: #071226;
+  }
+  45% {
+    transform: scale(1.05);
+    color: #bf430a;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes showcaseReveal {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes showcaseProgress {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes softAuraFloat {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(18px, -12px, 0) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes slideDrawerIn {
+  0% {
+    opacity: 0;
+    transform: translateX(40px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes backdropFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
 .animate-editorial-item {
   animation: editorialReveal 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-drawer-in {
+  animation: slideDrawerIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-backdrop-fade {
+  animation: backdropFade 240ms ease-out both;
+}
+
+.animate-showcase-reveal {
+  animation: showcaseReveal 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-showcase-progress {
+  transform-origin: left center;
+  animation: showcaseProgress 6500ms linear both;
+}
+
+.animate-aura-float {
+  animation: softAuraFloat 14s ease-in-out infinite alternate;
+  will-change: transform, opacity;
 }
 
 .animate-page-enter {
@@ -200,6 +350,15 @@ body {
 
 .animate-card-enter {
   animation: viewEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-cart-pop {
+  animation: cartPop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-amount-pulse {
+  display: inline-block;
+  animation: amountPulse 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-proverb-swap {
@@ -247,8 +406,15 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .animate-editorial-item,
+  .animate-drawer-in,
+  .animate-backdrop-fade,
+  .animate-showcase-reveal,
+  .animate-showcase-progress,
+  .animate-aura-float,
   .animate-page-enter,
   .animate-card-enter,
+  .animate-cart-pop,
+  .animate-amount-pulse,
   .animate-proverb-swap,
   .animate-photo-drift,
   .animate-ribbon-loop {
@@ -259,6 +425,62 @@ body {
   .btn-burnt {
     transition: none !important;
   }
+}
+
+/* Dashboard Animated Bars, Staggered Reveals & Tactile KPI Lift */
+@keyframes kpiRise {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes barGrow {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.animate-kpi-rise {
+  animation: kpiRise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.stagger-1 {
+  animation-delay: 40ms;
+}
+.stagger-2 {
+  animation-delay: 95ms;
+}
+.stagger-3 {
+  animation-delay: 150ms;
+}
+.stagger-4 {
+  animation-delay: 205ms;
+}
+
+.animate-bar-grow {
+  transform-origin: left center;
+  animation: barGrow 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nex-kpi-lift {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+.nex-kpi-lift:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 18px 34px -20px rgba(10, 20, 40, 0.24);
+  border-color: rgba(194, 68, 15, 0.45);
 }
 
 /* Clean Scrollbar */
@@ -278,4 +500,40 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: #b84a24;
+}
+
+/* Dedicated thermal / tax invoice print sheet (replaces 0px hidden iframe so browsers never print blank pages) */
+#nexbill-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 8mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body > *:not(#nexbill-print-root) {
+    display: none !important;
+  }
+
+  #nexbill-print-root {
+    display: flex !important;
+    justify-content: center !important;
+    align-items: flex-start !important;
+    width: 100% !important;
+    padding: 10px 0 !important;
+    background: #ffffff !important;
+  }
 }
