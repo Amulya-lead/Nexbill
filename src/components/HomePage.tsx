@@ -208,7 +208,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto scroll-smooth">
         <div className="min-h-full flex flex-col">
           {/* 1. Sticky Frosted Navigation Header (Single Sign In CTA, Zero Admin Links) */}
-          <header className="sticky top-0 z-30 border-b border-[#EBE3D8] bg-[#FCFAF7]/92 backdrop-blur-md">
+          <header className="sticky top-0 z-30 border-b border-[#E7DDD1]/90 bg-[#FCFAF7]/85 backdrop-blur-xl shadow-[0_8px_26px_-22px_rgba(10,20,40,0.22)]">
             <div className="mx-auto flex max-w-[1240px] items-center justify-between px-6 py-3.5 md:px-10">
               <NexBillBrand variant="full" size="md" />
 
@@ -262,33 +262,37 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
           </header>
 
-          {/* 2. Hero — Exact Approved Sunlit Store Composition */}
-          <section className="relative flex items-center overflow-hidden bg-[#F7F4EF] min-h-[540px] lg:min-h-[600px]">
+          {/* 2. Hero — Lavish Sunlit Architectural Store Composition */}
+          <section className="relative flex items-center overflow-hidden bg-[#F7F4EF] min-h-[580px] lg:min-h-[650px]">
             <img
               src="./assets/hero-retail-bg.jpg"
               alt="Sunlit architectural retail store interior with copper lamps and oak fixtures"
               loading="eager"
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[68%_center] sm:object-center"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[68%_center] sm:object-center animate-photo-drift"
             />
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
               style={{
                 background:
-                  'linear-gradient(92deg, rgba(252,250,247,0.92) 0%, rgba(252,250,247,0.72) 34%, rgba(252,250,247,0.14) 52%, rgba(252,250,247,0.0) 68%)',
+                  'linear-gradient(94deg, rgba(252,250,247,0.96) 0%, rgba(252,250,247,0.84) 32%, rgba(252,250,247,0.24) 54%, rgba(252,250,247,0.0) 72%)',
               }}
             />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-24 top-12 h-80 w-80 rounded-full bg-[#F29A63]/20 blur-3xl animate-ambient-drift"
+            />
 
-            <div className="relative z-10 mx-auto max-w-[1240px] w-full px-6 py-14 md:px-10 md:py-20">
-              <div className="max-w-lg space-y-6 animate-card-enter">
-                <div className="flex items-center gap-3">
-                  <span className="h-px w-8 bg-[#C2440F]" />
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#C2440F]">
+            <div className="relative z-10 mx-auto max-w-[1240px] w-full px-6 py-16 md:px-10 md:py-24">
+              <div className="max-w-xl space-y-6 animate-editorial-item">
+                <div className="inline-flex items-center gap-2.5 rounded-full border border-[#F2CDB3] bg-white/90 backdrop-blur-sm px-3.5 py-1.5 shadow-2xs">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#C2440F] animate-pulse" />
+                  <span className="text-[10.5px] font-bold uppercase tracking-[0.22em] text-[#C2440F]">
                     Retail Operating System
                   </span>
                 </div>
 
-                <h1 className="font-serif-editorial text-[2.85rem] sm:text-[3.75rem] lg:text-[4.2rem] font-normal leading-[1.06] tracking-[-0.02em] text-[#0A1428]">
+                <h1 className="font-serif-editorial text-[2.95rem] sm:text-[3.9rem] lg:text-[4.45rem] font-normal leading-[1.04] tracking-[-0.025em] text-[#0A1428]">
                   Grace at the counter.{' '}
                   <span className="block italic text-[#C2440F] mt-1">
                     Clarity in every store.
@@ -308,7 +312,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                       setDemoError(null);
                       setShowDemoModal(true);
                     }}
-                    className="btn-burnt inline-flex items-center gap-2 rounded-lg px-5 py-3 text-xs font-semibold cursor-pointer"
+                    className="btn-burnt inline-flex items-center gap-2 rounded-xl px-6 py-3.5 text-xs font-semibold shadow-md cursor-pointer"
                   >
                     Book a demo
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -316,7 +320,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   <button
                     type="button"
                     onClick={() => scrollToSection('how-it-works')}
-                    className="inline-flex items-center gap-2 rounded-lg border border-[#D5CAC0] bg-white/85 px-5 py-3 text-xs font-semibold text-[#0A1428] hover:border-[#C2440F] hover:text-[#C2440F] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#D8CBBF] bg-white/88 backdrop-blur-sm px-6 py-3.5 text-xs font-semibold text-[#0A1428] shadow-2xs hover:border-[#C2440F] hover:text-[#C2440F] hover:-translate-y-0.5 transition-all cursor-pointer"
                   >
                     See how it works
                   </button>
@@ -325,24 +329,39 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <blockquote
                   onClick={() => setProverbIdx((i) => i + 1)}
                   title="Read next merchant proverb"
-                  className="border-t border-[#EBE3D8] pt-5 cursor-pointer"
+                  className="max-w-md rounded-2xl border border-[#E7DACE] bg-white/75 backdrop-blur-md px-4 py-3.5 shadow-2xs cursor-pointer group hover:bg-white/95 hover:border-[#F2CDB3] transition-all duration-200"
                 >
-                  <p
-                    key={proverbIdx}
-                    className="font-serif-editorial italic text-[17px] leading-snug text-[#0A1428] animate-proverb-swap"
-                  >
-                    “{proverb.quote}”
-                  </p>
-                  <footer className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#47526B]">
-                    — {proverb.attribution}
-                  </footer>
+                  <div className="flex items-start gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className="font-serif-editorial text-3xl leading-none text-[#C2440F]/75 select-none -mt-1"
+                    >
+                      “
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        key={proverbIdx}
+                        className="font-serif-editorial italic text-[16px] leading-snug text-[#0A1428] group-hover:text-[#C2440F] transition-colors animate-proverb-swap"
+                      >
+                        {proverb.quote}
+                      </p>
+                      <footer className="mt-1.5 flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+                          — {proverb.attribution}
+                        </span>
+                        <span className="text-[10px] font-semibold text-[#7A8499] opacity-0 group-hover:opacity-100 transition-opacity">
+                          Next →
+                        </span>
+                      </footer>
+                    </div>
+                  </div>
                 </blockquote>
               </div>
             </div>
           </section>
 
           {/* 3. Navy Ribbon Scrolling Smoothly */}
-          <div className="bg-[#0A1428] text-white overflow-hidden border-y border-white/10 py-3.5">
+          <div className="bg-gradient-to-r from-[#0A1428] via-[#112242] to-[#0A1428] text-white overflow-hidden border-y border-[#C2440F]/30 py-4 shadow-inner">
             <div className="flex w-max animate-ribbon-loop">
               {[0, 1].map((dup) => (
                 <div key={dup} className="flex items-center gap-12 px-6 shrink-0">
@@ -376,15 +395,16 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
-                {FEATURE_CARDS.map((card) => {
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                {FEATURE_CARDS.map((card, idx) => {
                   const Icon = card.icon;
                   return (
                     <div
                       key={card.id}
-                      className="rounded-t-[80px] rounded-b-xl border border-[#EBE3D8] bg-white p-8 pt-10 text-center space-y-4 transition-all duration-300 hover:-translate-y-2 hover:border-[#C2440F]/50 hover:shadow-[0_14px_30px_-16px_rgba(194,68,15,0.22)]"
+                      style={{ animationDelay: `${idx * 70}ms` }}
+                      className="nex-sheen-card group rounded-t-[90px] rounded-b-2xl border border-[#E7DCD0] bg-white p-8 pt-11 text-center space-y-4 shadow-[0_18px_42px_-24px_rgba(10,20,40,0.16)] ring-1 ring-[#F2CDB3]/35 ring-offset-4 ring-offset-[#FCFAF7] animate-kpi-rise transition-all duration-300 hover:-translate-y-2.5 hover:border-[#C2440F]/55 hover:shadow-[0_26px_54px_-22px_rgba(194,68,15,0.28)]"
                     >
-                      <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full border border-[#F4EBE0] bg-[#FAF5EE] text-[#C2440F]">
+                      <div className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-full border border-[#F2CDB3] bg-gradient-to-br from-[#FFF7F0] to-[#FCEBDF] text-[#C2440F] shadow-2xs transition-transform duration-300 group-hover:scale-110">
                         <Icon className="h-5 w-5" />
                       </div>
                       <h3 className="font-serif-editorial text-2xl font-normal text-[#0A1428]">
@@ -418,20 +438,27 @@ export const HomePage: React.FC<HomePageProps> = ({
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
-                {SHOP_FLOOR_GALLERY.map((item) => (
-                  <figure key={item.caption} className="group space-y-3.5 text-center">
-                    <div className="overflow-hidden rounded-t-[140px] rounded-b-xl border border-[#EBE3D8] bg-white p-2 shadow-xs">
-                      <div className="overflow-hidden rounded-t-[132px] rounded-b-lg aspect-[4/5]">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                {SHOP_FLOOR_GALLERY.map((item, idx) => (
+                  <figure key={item.caption} className="group space-y-4 text-center">
+                    <div className="overflow-hidden rounded-t-[150px] rounded-b-2xl border border-[#E6DACB] bg-white p-2.5 shadow-[0_24px_54px_-28px_rgba(10,20,40,0.2)] ring-1 ring-[#F2CDB3]/40 ring-offset-4 ring-offset-[#F7EFE5] transition-all duration-300 group-hover:-translate-y-1.5 group-hover:shadow-[0_32px_62px_-26px_rgba(194,68,15,0.28)]">
+                      <div className="relative overflow-hidden rounded-t-[140px] rounded-b-xl aspect-[4/5]">
                         <img
                           src={item.image}
                           alt={item.alt}
                           loading="lazy"
                           className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                         />
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0A1428]/50 to-transparent"
+                        />
+                        <span className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-white/90 backdrop-blur-sm px-3 py-0.5 font-mono-num text-[10px] font-bold text-[#C2440F] shadow-sm">
+                          0{idx + 1}
+                        </span>
                       </div>
                     </div>
-                    <figcaption className="font-serif-editorial text-xl text-[#0A1428]">
+                    <figcaption className="font-serif-editorial text-xl text-[#0A1428] group-hover:text-[#C2440F] transition-colors">
                       {item.caption}
                     </figcaption>
                   </figure>
@@ -441,8 +468,15 @@ export const HomePage: React.FC<HomePageProps> = ({
           </section>
 
           {/* 6. Navy Showcase "How It Works — A calmer way to bill" */}
-          <section id="how-it-works" className="py-20 md:py-24 bg-[#0A1428] text-white">
-            <div className="mx-auto max-w-[1240px] px-6 md:px-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <section
+            id="how-it-works"
+            className="relative overflow-hidden py-20 md:py-24 bg-gradient-to-br from-[#0A1428] via-[#0F1F3E] to-[#15294F] text-white"
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-[#C2440F]/20 blur-3xl animate-ambient-drift"
+            />
+            <div className="relative z-10 mx-auto max-w-[1240px] px-6 md:px-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
               <div className="lg:col-span-5 space-y-7">
                 <div className="space-y-3">
                   <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#F29A63]">
