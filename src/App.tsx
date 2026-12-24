@@ -37,6 +37,27 @@ import { useNexBillStore } from './core/useNexBillStore';
 type SurfaceView = 'home' | 'login' | 'workspace';
 
 const RETAIL_SESSION_KEY = 'nexbill_retail_auth_session_v1';
+const LAST_SURFACE_KEY = 'nexbill_last_surface_v1';
+
+function readLastSurface(): SurfaceView | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(LAST_SURFACE_KEY);
+    if (val === 'home' || val === 'login' || val === 'workspace') return val;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastSurface(next: SurfaceView) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LAST_SURFACE_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface SavedRetailSession {
   authenticated: boolean;
@@ -114,11 +135,10 @@ export function App() {
   const { state, isDesktopApp, commitState, refreshFromStoreApi } = useNexBillStore();
   const [surface, setSurface] = useState<SurfaceView>(() => {
     const saved = readSavedRetailSession();
-    return saved?.authenticated &&
-      state.tenants.length > 0 &&
-      state.employees.some((e) => e.id === saved.employeeId)
-      ? 'workspace'
-      : 'home';
+    if (saved?.authenticated) return 'workspace';
+    const last = readLastSurface();
+    if (last === 'login') return 'login';
+    return 'home';
   });
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(
     () => readSavedRetailSession()?.activeTab ?? 'pos',
@@ -128,23 +148,27 @@ export function App() {
   const [sliderCollapsed, setSliderCollapsed] = useState(false);
   const hasRestoredSessionRef = useRef(false);
 
+  // Remember the active screen across browser/desktop refreshes
+  useEffect(() => {
+    writeLastSurface(surface);
+  }, [surface]);
+
   // Restore saved login once across page refreshes or after initial cloud/API hydration
   useEffect(() => {
     const saved = readSavedRetailSession();
     if (!saved?.authenticated) return;
     if (state.tenants.length === 0 || state.employees.length === 0) return;
 
+    // Keep the user on workspace while hydration completes; only drop to login if the saved staff ID is actually absent
     const matchedEmp = state.employees.find((e) => e.id === saved.employeeId);
     if (!matchedEmp) {
       clearSavedRetailSession();
       hasRestoredSessionRef.current = false;
-      if (surface === 'workspace') {
-        setSurface('login');
-      }
+      setSurface('login');
       return;
     }
 
-    if (surface === 'home') {
+    if (surface !== 'workspace') {
       setActiveTab(saved.activeTab);
       setSurface('workspace');
     }
@@ -223,7 +247,7 @@ export function App() {
     );
   }
 
-  if (surface === 'login' || state.tenants.length === 0) {
+  if (surface === 'login' || (state.tenants.length === 0 && !readSavedRetailSession()?.authenticated)) {
     return (
       <LoginPortal
         state={state}
@@ -249,6 +273,21 @@ export function App() {
           setSurface('workspace');
         }}
       />
+    );
+  }
+
+  if (surface === 'workspace' && state.tenants.length === 0) {
+    return (
+      <div className="h-screen flex flex-col bg-[#FCFAF7] text-[#0A1428]">
+        <DesktopTitleBar title="NexBill Retail OS" />
+        <div className="flex-1 flex flex-col items-center justify-center gap-4">
+          <NexBillBrand variant="full" theme="light" size="md" />
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#F2CDB3] bg-white px-4 py-1.5 text-xs font-semibold text-[#C2440F] shadow-2xs">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            Restoring your store session...
+          </div>
+        </div>
+      </div>
     );
   }
 
