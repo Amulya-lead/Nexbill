@@ -174,15 +174,22 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="min-h-full grid grid-cols-1 lg:grid-cols-12">
           {/* Left 6 Cols: Sunlit Warm Linen Gallery Showcase */}
-          <div className="relative lg:col-span-6 p-7 sm:p-11 flex flex-col justify-between overflow-hidden bg-[#FAF4EC] border-b lg:border-b-0 lg:border-r border-[#EBE3D8]">
+          <div
+            className="relative lg:col-span-6 p-7 sm:p-11 flex flex-col justify-between overflow-hidden border-b lg:border-b-0 lg:border-r border-[#E7DDD1]"
+            style={{
+              backgroundColor: '#FAF4EC',
+              backgroundImage:
+                'radial-gradient(at 15% 15%, rgba(242, 154, 99, 0.22) 0px, transparent 52%), radial-gradient(at 88% 85%, rgba(194, 68, 15, 0.1) 0px, transparent 48%), linear-gradient(160deg, #FDF8F2 0%, #F7EDE1 100%)',
+            }}
+          >
             <div aria-hidden="true" className="paper-grain pointer-events-none fixed inset-0" />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-24 -left-24 h-80 w-80 rounded-full bg-[#F29A63]/28 blur-3xl animate-aura-float"
+              className="pointer-events-none absolute -top-28 -left-24 h-96 w-96 rounded-full bg-[#F29A63]/28 blur-3xl animate-ambient-drift"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-10 right-6 h-72 w-72 rounded-full bg-[#F4D9C4]/55 blur-3xl animate-aura-float"
+              className="pointer-events-none absolute bottom-12 right-4 h-72 w-72 rounded-full bg-[#F4D9C4]/65 blur-3xl animate-aura-float"
             />
 
             {/* Header Row */}
@@ -221,19 +228,29 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
                 </h2>
               </div>
 
-              {/* Architectural Sculpted Arch Gallery Card */}
+              {/* Architectural Double-Framed Sculpted Arch Gallery Card */}
               <div
                 onMouseEnter={() => setShowcasePaused(true)}
                 onMouseLeave={() => setShowcasePaused(false)}
-                className="rounded-t-[130px] rounded-b-3xl border border-[#EBE3D8] bg-white/95 p-3 pb-4 shadow-[0_26px_60px_-28px_rgba(194,68,15,0.24)] space-y-4 animate-editorial-item stagger-3"
+                className="relative rounded-t-[138px] rounded-b-[28px] border border-[#E7D8C9] bg-white/95 p-3 pb-4 shadow-[0_32px_70px_-28px_rgba(194,68,15,0.28),0_12px_30px_-18px_rgba(10,20,40,0.12)] ring-1 ring-[#F2CDB3]/45 ring-offset-4 ring-offset-[#FAF3EA] space-y-4 animate-editorial-item stagger-3 transition-shadow duration-300 hover:shadow-[0_38px_80px_-28px_rgba(194,68,15,0.34)]"
               >
-                <div className="relative overflow-hidden rounded-t-[118px] rounded-b-2xl border border-[#EFE6DC] aspect-[16/9] bg-[#FAF4EC]">
+                <div className="group relative overflow-hidden rounded-t-[124px] rounded-b-2xl border border-[#EFE6DC] aspect-[16/9] bg-[#FAF4EC]">
                   <img
                     key={activeHighlight.id}
                     src={activeHighlight.image}
                     alt={activeHighlight.title}
-                    className="h-full w-full object-cover animate-showcase-reveal animate-photo-drift"
+                    className="h-full w-full object-cover animate-showcase-reveal animate-photo-drift transition-transform duration-700 group-hover:scale-105"
                   />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#0A1428]/55 via-[#0A1428]/15 to-transparent"
+                  />
+                  <div className="absolute bottom-3 left-3.5 right-3.5 flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 backdrop-blur-md px-3 py-1 font-mono-num text-[10px] font-bold text-[#0A1428] shadow-sm">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#C2440F]" />
+                      0{highlightIdx + 1} / 0{LOGIN_HIGHLIGHTS.length} · {activeHighlight.label}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="px-2 space-y-3">
@@ -284,53 +301,88 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
               </div>
             </div>
 
-            {/* Clean Editorial Proverb Footer */}
+            {/* Lavish Editorial Proverb Signature Footer */}
             <div className="relative z-10 flex flex-col gap-3 animate-editorial-item stagger-4">
               <blockquote
                 onClick={() => setProverbIdx((i) => i + 1)}
-                className="border-t border-[#E6DCD0] pt-4 cursor-pointer group"
+                className="rounded-2xl border border-[#E7DACE] bg-white/65 backdrop-blur-sm px-4 py-3.5 cursor-pointer group hover:bg-white/90 hover:border-[#F2CDB3] transition-all duration-200 shadow-2xs"
               >
-                <p
-                  key={proverbIdx}
-                  className="font-serif-editorial italic text-sm sm:text-[15px] leading-relaxed text-[#0A1428] group-hover:text-[#C2440F] transition-colors animate-proverb-swap"
-                >
-                  “{proverb.quote}”
-                </p>
-                <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#C2440F]">
-                  — {proverb.attribution}
-                </p>
+                <div className="flex items-start gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="font-serif-editorial text-3xl leading-none text-[#C2440F]/70 select-none -mt-1"
+                  >
+                    “
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p
+                      key={proverbIdx}
+                      className="font-serif-editorial italic text-sm sm:text-[15px] leading-relaxed text-[#0A1428] group-hover:text-[#C2440F] transition-colors animate-proverb-swap"
+                    >
+                      {proverb.quote}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+                        — {proverb.attribution}
+                      </p>
+                      <span className="text-[10px] font-semibold text-[#7A8499] opacity-0 group-hover:opacity-100 transition-opacity">
+                        Tap for next →
+                      </span>
+                    </div>
+                  </div>
+                </div>
               </blockquote>
 
-              <div className="flex items-center gap-2 text-[11px] text-[#47526B]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#C2440F]" />
-                <span>Authorized store accounts only</span>
+              <div className="flex items-center justify-between text-[11px] text-[#47526B] px-1">
+                <span className="inline-flex items-center gap-2">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#C2440F]" />
+                  Authorized store accounts only
+                </span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#157f5c]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#157f5c] animate-pulse" />
+                  Ready to sign in
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Right 6 Cols: Elevated White Sanctuary Auth Card */}
-          <div className="relative lg:col-span-6 flex items-center justify-center p-6 sm:p-10 bg-white overflow-hidden">
+          {/* Right 6 Cols: Lavish Porcelain Sanctuary Auth Stage */}
+          <div
+            className="relative lg:col-span-6 flex items-center justify-center p-6 sm:p-10 overflow-hidden"
+            style={{
+              backgroundColor: '#FFFDFB',
+              backgroundImage:
+                'radial-gradient(at 88% 14%, rgba(242, 154, 99, 0.18) 0px, transparent 48%), radial-gradient(at 10% 90%, rgba(10, 20, 40, 0.04) 0px, transparent 44%), radial-gradient(rgba(10, 20, 40, 0.045) 1px, transparent 1px)',
+              backgroundSize: 'auto, auto, 24px 24px',
+            }}
+          >
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-12 right-12 h-80 w-80 rounded-full bg-[#FFF0E4] blur-3xl animate-aura-float"
+              className="pointer-events-none absolute top-10 right-10 h-80 w-80 rounded-full bg-[#FFE9D6]/75 blur-3xl animate-ambient-drift"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-12 left-8 h-64 w-64 rounded-full bg-[#FAF2EA] blur-3xl"
+              className="pointer-events-none absolute bottom-10 left-8 h-64 w-64 rounded-full bg-[#FAF0E6]/90 blur-3xl animate-aura-float"
             />
 
-            <div className="relative z-10 w-full max-w-[430px] rounded-3xl border border-[#EBE3D8] bg-white shadow-[0_32px_75px_-30px_rgba(194,68,15,0.22),0_10px_28px_-14px_rgba(10,20,40,0.06)] overflow-hidden animate-editorial-item stagger-2">
-              <div className="h-1.5 w-full bg-gradient-to-r from-[#C2440F] via-[#E15B21] to-[#F29A63]" />
+            <div className="relative z-10 w-full max-w-[440px] rounded-[28px] border border-[#E7DCD0] bg-white/95 backdrop-blur-md shadow-[0_40px_90px_-34px_rgba(10,20,40,0.16),0_18px_40px_-22px_rgba(194,68,15,0.24)] ring-1 ring-white/80 overflow-hidden animate-editorial-item stagger-2">
+              <div className="h-2 w-full bg-gradient-to-r from-[#0A1428] via-[#C2440F] to-[#F29A63]" />
 
               <div className="p-7 sm:p-9 space-y-6">
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#C2440F]">
-                    Workspace Access
-                  </p>
-                  <h1 className="mt-1.5 font-serif-editorial text-2xl sm:text-[1.95rem] font-normal text-[#0A1428] leading-tight">
-                    Sign in to your store
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#C2440F]">
+                      Workspace Access
+                    </p>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#E8DDD0] bg-[#FAF6F0] px-2.5 py-0.5 text-[9.5px] font-semibold text-[#47526B]">
+                      <Lock className="h-2.5 w-2.5 text-[#157f5c]" />
+                      Secure Session
+                    </span>
+                  </div>
+                  <h1 className="font-serif-editorial text-3xl sm:text-[2.1rem] font-normal tracking-tight text-[#0A1428] leading-tight">
+                    Sign in to your <span className="italic text-[#C2440F]">store</span>
                   </h1>
-                  <p className="mt-1 text-xs text-[#47526B]">
+                  <p className="text-xs text-[#47526B] leading-relaxed">
                     Select Portal Access or your Counter Terminal to continue.
                   </p>
                 </div>
