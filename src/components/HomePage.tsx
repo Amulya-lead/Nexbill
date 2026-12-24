@@ -3,16 +3,12 @@ import {
   ArrowRight,
   Barcode,
   CheckCircle2,
-  CreditCard,
   Download,
   Laptop,
   Layers,
   LogIn,
-  Package,
   Printer,
-  ShieldCheck,
   ShoppingCart,
-  Store,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -28,15 +24,6 @@ interface HomePageProps {
   isDesktopApp: boolean;
   onOpenSignIn: () => void;
 }
-
-const RIBBON_ITEMS = [
-  { label: 'Billing counters', icon: ShoppingCart },
-  { label: 'Branch stock', icon: Package },
-  { label: 'Offline ready', icon: WifiOff },
-  { label: 'Modern retail', icon: Store },
-  { label: 'GST compliant', icon: ShieldCheck },
-  { label: 'Cash & UPI ready', icon: CreditCard },
-] as const;
 
 const FEATURE_CARDS = [
   {
@@ -360,22 +347,10 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
           </section>
 
-          {/* 3. Navy Ribbon Scrolling Smoothly */}
-          <div className="bg-gradient-to-r from-[#0A1428] via-[#112242] to-[#0A1428] text-white overflow-hidden border-y border-[#C2440F]/30 py-4 shadow-inner">
-            <div className="flex w-max animate-ribbon-loop">
-              {[0, 1].map((dup) => (
-                <div key={dup} className="flex items-center gap-12 px-6 shrink-0">
-                  {RIBBON_ITEMS.map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={`${dup}-${item.label}`} className="flex items-center gap-2.5 text-xs font-medium tracking-wide text-[#F4EBE0]">
-                        <Icon className="h-4 w-4 text-[#F29A63]" />
-                        <span>{item.label}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
+          {/* Architectural Seam Transition (Replaces scrolling ticker ribbon for a calmer, luxury feel) */}
+          <div className="bg-[#FCFAF7] border-t border-[#EAE0D4]">
+            <div className="mx-auto max-w-[1240px] px-6 md:px-10">
+              <div className="h-px w-full bg-gradient-to-r from-transparent via-[#C2440F]/35 to-transparent" />
             </div>
           </div>
 
