@@ -298,10 +298,10 @@ export const KioskPosWorkspace: React.FC<KioskPosWorkspaceProps> = ({
                     type="button"
                     disabled={out}
                     onClick={() => addToOrder(prod)}
-                    className={`group nex-panel bg-white p-3.5 text-left flex flex-col justify-between gap-3 transition-all duration-200 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
+                    className={`nex-sheen-card nex-card-luxe nex-press group bg-white p-3.5 text-left flex flex-col justify-between gap-3 rounded-2xl cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                       inCartQty > 0
-                        ? 'border-[#C2440F] ring-1 ring-[#C2440F]/30 shadow-md'
-                        : 'hover:-translate-y-1 hover:border-[#C2440F]/50'
+                        ? 'border-[#C2440F] ring-2 ring-[#C2440F]/25 shadow-[0_14px_30px_-16px_rgba(194,68,15,0.42)]'
+                        : ''
                     }`}
                   >
                     <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-[#EBE3D8] bg-[#FAF6F0]">

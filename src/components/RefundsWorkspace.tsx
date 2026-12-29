@@ -404,16 +404,29 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
 
                 {proofPhotoUrl && (
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-3 rounded-lg border border-[#EBE3D8] bg-white p-2">
-                      <div className="flex items-center gap-2.5">
-                        <img
-                          src={proofPhotoUrl}
-                          alt="Uploaded refund proof"
-                          className="h-12 w-14 rounded-md object-cover border border-[#EBE3D8]"
-                        />
-                        <span className="text-[11px] font-semibold text-[#157f5c]">
-                          Proof image attached cleanly
-                        </span>
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EBE3D8] bg-white p-2.5 shadow-2xs">
+                      <div className="flex items-center gap-3">
+                        <div className="relative h-14 w-16 overflow-hidden rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] shrink-0">
+                          <img
+                            src={proofPhotoUrl}
+                            alt="Uploaded refund proof"
+                            className="h-full w-full object-cover"
+                          />
+                          {aiChecking && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-x-0 h-1 bg-gradient-to-r from-transparent via-[#C2440F] to-transparent shadow-[0_0_10px_#C2440F] animate-ai-scan"
+                            />
+                          )}
+                        </div>
+                        <div>
+                          <span className="text-[11px] font-bold text-[#157f5c] block">
+                            Proof image attached
+                          </span>
+                          <span className="text-[10px] text-[#47526B]">
+                            {aiChecking ? 'Scanning authenticity...' : 'Ready for review'}
+                          </span>
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -447,12 +460,12 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
 
                     {aiResult && !aiChecking && (
                       <div
-                        className={`rounded-xl border p-3 space-y-2 text-xs ${
+                        className={`nex-sheen-card rounded-xl border p-3.5 space-y-2.5 text-xs shadow-sm animate-kpi-rise ${
                           aiResult.verdict === 'LIKELY_LEGITIMATE'
-                            ? 'border-[#bde3cf] bg-[#effaf4]'
+                            ? 'border-[#bde3cf] bg-gradient-to-br from-[#effaf4] to-white'
                             : aiResult.verdict === 'NEEDS_REVIEW'
-                              ? 'border-[#f3d1a0] bg-[#fff8ec]'
-                              : 'border-[#efb9b9] bg-[#fdf2f2]'
+                              ? 'border-[#f3d1a0] bg-gradient-to-br from-[#fff8ec] to-white'
+                              : 'border-[#efb9b9] bg-gradient-to-br from-[#fdf2f2] to-white'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -464,9 +477,21 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
                                 ? 'AI Verdict: Needs Careful Review'
                                 : 'AI Verdict: Suspicious / Flagged'}
                           </span>
-                          <span className="rounded-full bg-white px-2.5 py-0.5 font-mono-num text-[10.5px] font-extrabold text-[#0A1428] border border-black/10">
+                          <span className="rounded-full bg-white px-2.5 py-0.5 font-mono-num text-[10.5px] font-extrabold text-[#0A1428] border border-black/10 shadow-2xs">
                             {aiResult.confidencePct}% confidence
                           </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/8">
+                          <div
+                            className={`h-full rounded-full transition-all duration-700 ${
+                              aiResult.verdict === 'LIKELY_LEGITIMATE'
+                                ? 'bg-gradient-to-r from-[#157f5c] to-[#2bc08e]'
+                                : aiResult.verdict === 'NEEDS_REVIEW'
+                                  ? 'bg-gradient-to-r from-[#d97706] to-[#f59e0b]'
+                                  : 'bg-gradient-to-r from-[#b91c1c] to-[#ef4444]'
+                            }`}
+                            style={{ width: `${aiResult.confidencePct}%` }}
+                          />
                         </div>
                         <p className="text-[11px] text-[#47526B]">{aiResult.summary}</p>
                         <div className="flex flex-wrap gap-1.5">
@@ -561,7 +586,7 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
                 return (
                   <div
                     key={app.id}
-                    className="rounded-2xl border border-[#F2CDB3] bg-[#FFFCF9] p-4 space-y-3 animate-card-enter"
+                    className="nex-interactive-card rounded-2xl border border-[#F2CDB3] bg-gradient-to-br from-[#FFFCF9] to-white p-4 space-y-3 animate-kpi-rise"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#EBE3D8] pb-3">
                       <div>

@@ -573,13 +573,17 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
   return (
     <div className="space-y-5">
       {/* 2-Option Billing Command Bar: Barcode Scan OR Manual Entry + Dedicated Customer Bill */}
-      <div className="nex-panel bg-white p-3.5 sm:p-4 border border-[#EBE3D8] border-l-4 border-l-[#C2440F] space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <div className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF4E8] p-4 sm:p-5 border border-[#E7DDD1] border-l-4 border-l-[#C2440F] shadow-[0_18px_40px_-24px_rgba(10,20,40,0.16)] space-y-3.5 animate-kpi-rise">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-20 -top-24 h-52 w-52 rounded-full bg-[#C2440F]/[0.08] blur-3xl animate-ambient-drift"
+        />
+        <div className="relative flex flex-wrap items-center justify-between gap-2.5">
           {/* Two Clear Order-Billing Options */}
           <div
             role="tablist"
             aria-label="Order billing input mode"
-            className="inline-flex rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-1 gap-1"
+            className="inline-flex rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-1 gap-1 shadow-2xs"
           >
             <button
               type="button"
@@ -590,10 +594,10 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
                 setManualFocused(false);
                 setTimeout(() => scanInputRef.current?.focus(), 20);
               }}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              className={`nex-press inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
                 entryMode === 'BARCODE'
-                  ? 'bg-[#C2440F] text-white shadow-xs'
-                  : 'text-[#47526B] hover:text-[#0A1428]'
+                  ? 'bg-gradient-to-r from-[#C2440F] to-[#D9531B] text-white shadow-[0_6px_16px_-6px_rgba(194,68,15,0.65)]'
+                  : 'text-[#47526B] hover:text-[#0A1428] hover:bg-white/60'
               }`}
             >
               <Barcode className="h-3.5 w-3.5" />
@@ -607,10 +611,10 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
                 setEntryMode('MANUAL');
                 setTimeout(() => manualInputRef.current?.focus(), 20);
               }}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              className={`nex-press inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
                 entryMode === 'MANUAL'
-                  ? 'bg-[#C2440F] text-white shadow-xs'
-                  : 'text-[#47526B] hover:text-[#0A1428]'
+                  ? 'bg-gradient-to-r from-[#C2440F] to-[#D9531B] text-white shadow-[0_6px_16px_-6px_rgba(194,68,15,0.65)]'
+                  : 'text-[#47526B] hover:text-[#0A1428] hover:bg-white/60'
               }`}
             >
               <Keyboard className="h-3.5 w-3.5" />
@@ -621,7 +625,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setIsBillOpen(true)}
-            className="btn-burnt rounded-xl px-4 py-2 text-xs font-semibold inline-flex items-center gap-2.5 shrink-0 cursor-pointer"
+            className="btn-burnt nex-press rounded-xl px-4.5 py-2.5 text-xs font-semibold inline-flex items-center gap-2.5 shrink-0 shadow-[0_10px_24px_-10px_rgba(194,68,15,0.6)] cursor-pointer"
           >
             <ShoppingBag className="h-4 w-4" />
             <span>Customer Bill</span>
@@ -933,15 +937,15 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
                 return (
                   <div
                     key={item.productId}
-                    className={`rounded-t-2xl rounded-b-xl border p-4 transition-all duration-200 flex flex-col justify-between gap-3 animate-card-enter ${
+                    className={`nex-sheen-card nex-card-luxe group rounded-t-2xl rounded-b-xl border p-4 flex flex-col justify-between gap-3 animate-kpi-rise ${
                       isPop
-                        ? 'border-[#C2440F] bg-[#FFF8F2] shadow-sm'
-                        : 'border-[#EBE3D8] bg-[#FCFAF7] hover:border-[#C2440F]/60 hover:bg-white'
+                        ? 'border-[#C2440F] bg-[#FFF8F2] ring-2 ring-[#C2440F]/20 shadow-[0_14px_30px_-16px_rgba(194,68,15,0.45)]'
+                        : 'border-[#EBE3D8] bg-white'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[#EBE3D8] bg-white">
+                        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[#EBE3D8] bg-[#FAF6F0]">
                           <img
                             src={resolveProductImage({
                               name: item.name,
@@ -949,7 +953,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
                               category: matchedProd?.category,
                             })}
                             alt={item.name}
-                            className={`h-full w-full ${
+                            className={`h-full w-full transition-transform duration-300 group-hover:scale-105 ${
                               isPlaceholderArtUrl(matchedProd?.imageUrl)
                                 ? 'object-cover'
                                 : 'object-contain p-1.5 bg-white'

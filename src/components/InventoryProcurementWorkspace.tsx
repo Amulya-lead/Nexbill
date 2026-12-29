@@ -364,25 +364,32 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
 
   return (
     <div className="space-y-5">
-      <div className="nex-panel bg-white border-l-4 border-l-[#C2440F] p-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#C2440F]">
-            Catalog &amp; Branch Shelf
-          </p>
-          <h2 className="mt-0.5 font-serif-editorial text-xl font-normal text-[#0A1428]">
-            Products &amp; Stock
+      <div className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF1E4] border-l-4 border-l-[#C2440F] p-5 sm:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between shadow-[0_18px_40px_-24px_rgba(10,20,40,0.18)] animate-kpi-rise">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full bg-[#C2440F]/[0.09] blur-3xl animate-ambient-drift"
+        />
+        <div className="relative">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#F2CDB3] bg-white/90 px-3 py-0.5 shadow-2xs">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#157f5c] animate-pulse" />
+            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+              Catalog &amp; Branch Shelf
+            </p>
+          </div>
+          <h2 className="mt-1.5 font-serif-editorial text-2xl sm:text-[28px] font-normal tracking-tight text-[#0A1428]">
+            Products &amp; <span className="italic text-[#C2440F]">Stock</span>
           </h2>
           <p className="text-xs text-[#47526B] mt-0.5">
-            Add items with auto-generated product visuals, scan barcodes, and update shelf quantities.
+            Add items with auto-fetched real product visuals, scan barcodes, and update shelf quantities.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex flex-wrap items-center gap-2">
           {branchProducts.length > 0 && (
             <button
               type="button"
               onClick={handleExportInventoryCsv}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] px-3.5 py-2 text-xs font-semibold text-[#0A1428] hover:border-[#C2440F] hover:text-[#C2440F] transition-colors cursor-pointer"
+              className="nex-press inline-flex items-center gap-1.5 rounded-xl border border-[#EBE3D8] bg-white px-3.5 py-2 text-xs font-semibold text-[#0A1428] shadow-2xs hover:border-[#C2440F] hover:text-[#C2440F] transition-all cursor-pointer"
             >
               <Download className="h-3.5 w-3.5 text-[#C2440F]" />
               Export
@@ -395,13 +402,13 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
               setSubTab('balances');
               setShowAddProduct((v) => !v);
             }}
-            className="btn-burnt inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer"
+            className="btn-burnt nex-press inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold shadow-sm cursor-pointer"
           >
             <PackagePlus className="h-3.5 w-3.5" />
             Add Product
           </button>
 
-          <div className="flex flex-wrap gap-0.5 rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] p-0.5">
+          <div className="flex flex-wrap gap-0.5 rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-1 shadow-2xs">
             {[
               { id: 'balances' as const, label: `Items (${branchProducts.length})` },
               { id: 'ledger' as const, label: `Activity (${branchLedger.length})` },
@@ -411,9 +418,9 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                 key={t.id}
                 type="button"
                 onClick={() => setSubTab(t.id)}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`nex-press rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                   subTab === t.id
-                    ? 'bg-[#C2440F] text-white shadow-xs'
+                    ? 'bg-gradient-to-r from-[#C2440F] to-[#D9531B] text-white shadow-xs'
                     : 'text-[#47526B] hover:text-[#0A1428]'
                 }`}
               >
@@ -1148,7 +1155,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                     return (
                       <div
                         key={dk}
-                        className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0]/75 p-4 flex items-center justify-between gap-3"
+                        className="nex-sheen-card nex-interactive-card rounded-xl border border-[#EBE3D8] bg-gradient-to-br from-[#FAF6F0]/85 to-white p-4 flex items-center justify-between gap-3"
                       >
                         <div>
                           <p className="font-mono-num text-sm font-bold text-[#0A1428]">{dk}</p>

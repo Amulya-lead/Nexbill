@@ -591,17 +591,24 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
           </header>
 
           <main className="mx-auto w-full max-w-7xl px-6 py-8 md:px-10 space-y-6">
-            <div className="nex-panel bg-white border-l-4 border-l-[#C2440F] p-6 flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <p className="font-mono-num text-[11px] font-semibold uppercase tracking-[0.16em] text-[#C2440F]">
-                  {state.platformAdmin?.email ?? 'superadmin@nexbill.app'}
-                </p>
-                <h1 className="mt-1 font-serif-editorial text-2xl sm:text-3xl font-normal text-[#0A1428]">
-                  Stores, Branches &amp; Access Provisioning
+            <div className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF1E4] border-l-4 border-l-[#C2440F] p-6 sm:p-7 flex flex-wrap items-end justify-between gap-4 shadow-[0_18px_40px_-24px_rgba(10,20,40,0.18)] animate-kpi-rise">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-20 -top-24 h-60 w-60 rounded-full bg-[#C2440F]/[0.09] blur-3xl animate-ambient-drift"
+              />
+              <div className="relative">
+                <div className="inline-flex items-center gap-2 rounded-full border border-[#F2CDB3] bg-white/90 px-3 py-0.5 shadow-2xs">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#157f5c] animate-pulse" />
+                  <p className="font-mono-num text-[10.5px] font-bold uppercase tracking-[0.16em] text-[#C2440F]">
+                    {state.platformAdmin?.email ?? 'superadmin@nexbill.app'}
+                  </p>
+                </div>
+                <h1 className="mt-1.5 font-serif-editorial text-2xl sm:text-3xl font-normal tracking-tight text-[#0A1428]">
+                  Stores, Branches &amp; <span className="italic text-[#C2440F]">Access Provisioning</span>
                 </h1>
               </div>
 
-              <div className="flex flex-wrap gap-1 border border-[#EBE3D8] rounded-xl bg-[#FAF6F0] p-1">
+              <div className="relative flex flex-wrap gap-1 border border-[#EBE3D8] rounded-xl bg-[#FAF6F0] p-1 shadow-2xs">
                 {[
                   { id: 'directory' as const, label: `Directory (${state.tenants.length})` },
                   { id: 'stores' as const, label: 'Create Store & Branch' },
@@ -612,9 +619,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     key={t.id}
                     type="button"
                     onClick={() => setAdminTab(t.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`nex-press inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                       adminTab === t.id
-                        ? 'bg-[#C2440F] text-white shadow-xs'
+                        ? 'bg-gradient-to-r from-[#C2440F] to-[#D9531B] text-white shadow-xs'
                         : 'text-[#47526B] hover:text-[#0A1428]'
                     }`}
                   >
@@ -649,27 +656,27 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             {adminTab === 'directory' && (
               <div className="space-y-6 animate-card-enter">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                  <div className="nex-panel p-5">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#4E5968]">
+                  <div className="nex-sheen-card nex-kpi-lift nex-panel p-5 animate-kpi-rise stagger-1">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#4E5968]">
                       Active Stores
                     </span>
-                    <p className="mt-2 font-mono-num text-3xl font-semibold text-[#0D1520]">
+                    <p className="mt-2 font-mono-num text-3xl font-extrabold text-[#0D1520]">
                       {state.tenants.length}
                     </p>
                   </div>
-                  <div className="nex-panel p-5">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#4E5968]">
+                  <div className="nex-sheen-card nex-kpi-lift nex-panel p-5 animate-kpi-rise stagger-2">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#4E5968]">
                       Branch Locations
                     </span>
-                    <p className="mt-2 font-mono-num text-3xl font-semibold text-[#B84A24]">
+                    <p className="mt-2 font-mono-num text-3xl font-extrabold text-[#C2440F]">
                       {state.branches.length}
                     </p>
                   </div>
-                  <div className="nex-panel p-5">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#4E5968]">
+                  <div className="nex-sheen-card nex-kpi-lift nex-panel p-5 animate-kpi-rise stagger-3">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#4E5968]">
                       Authorized Staff Accounts
                     </span>
-                    <p className="mt-2 font-mono-num text-3xl font-semibold text-[#0D1520]">
+                    <p className="mt-2 font-mono-num text-3xl font-extrabold text-[#0D1520]">
                       {state.employees.length}
                     </p>
                   </div>
@@ -712,12 +719,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                         const tBranches = state.branches.filter((b) => b.tenantId === t.id);
                         const tEmployees = state.employees.filter((e) => e.tenantId === t.id);
                         return (
-                          <div key={t.id} className="nex-panel p-5 space-y-4">
+                          <div key={t.id} className="nex-sheen-card nex-interactive-card nex-panel p-5 space-y-4 animate-kpi-rise">
                             <div className="flex items-start justify-between gap-2 border-b border-[#0D1520]/8 pb-3">
                               <div>
-                                <h3 className="font-display text-base font-semibold text-[#0D1520]">
-                                  {t.name}
-                                </h3>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3 className="font-display text-base font-bold text-[#0D1520]">
+                                    {t.name}
+                                  </h3>
+                                  <span className="rounded-full border border-[#F2CDB3] bg-[#FFF4EC] px-2.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-[#C2440F]">
+                                    {(t.operatingMode ?? 'STORE').replace('_', ' ')}
+                                  </span>
+                                </div>
                                 <p className="text-xs text-[#4E5968]">
                                   {t.city} · GSTIN{' '}
                                   <span className="font-mono-num">{t.gstin}</span>

@@ -80,25 +80,29 @@ export const DamagedStockWorkspace: React.FC<DamagedStockWorkspaceProps> = ({
 
   return (
     <div className="space-y-6 animate-card-enter">
-      {/* Header Banner */}
-      <section className="nex-panel bg-white border-l-4 border-l-[#C2440F] p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#C2440F]">
+      {/* Header Banner with Ambient Glow & Sheen */}
+      <section className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF1E4] border-l-4 border-l-[#C2440F] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 shadow-[0_18px_40px_-24px_rgba(10,20,40,0.18)] animate-kpi-rise">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full bg-[#C2440F]/[0.09] blur-3xl animate-ambient-drift"
+        />
+        <div className="relative">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
             Shrinkage &amp; Shelf Write-Offs
           </p>
-          <h2 className="mt-0.5 font-serif-editorial text-xl font-normal text-[#0A1428]">
-            Report Damaged Things
+          <h2 className="mt-0.5 font-serif-editorial text-2xl sm:text-[28px] font-normal tracking-tight text-[#0A1428]">
+            Report Damaged <span className="italic text-[#C2440F]">Things</span>
           </h2>
-          <p className="mt-0.5 text-xs text-[#47526B]">
-            Deducts spoiled, expired, or broken units immediately from live stock and logs an audit trail for store owners and Admin.
+          <p className="mt-1 text-xs text-[#47526B]">
+            Deducts spoiled, expired, or broken units immediately from live stock and logs an immutable audit trail.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono-num">
-          <span className="rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3.5 py-1.5 font-bold text-[#C2440F]">
+        <div className="relative flex flex-wrap items-center gap-2.5 text-xs font-mono-num">
+          <span className="rounded-xl border border-[#F2CDB3] bg-white px-4 py-2 font-bold text-[#C2440F] shadow-2xs">
             {totalUnitsDamaged} Units Damaged
           </span>
-          <span className="rounded-lg border border-[#EBE3D8] bg-[#FAF6F0] px-3.5 py-1.5 font-bold text-[#0A1428]">
+          <span className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] px-4 py-2 font-bold text-[#0A1428] shadow-2xs">
             Value: {formatINR(totalLossPaise)}
           </span>
         </div>
