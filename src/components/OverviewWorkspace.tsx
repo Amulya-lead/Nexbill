@@ -91,8 +91,6 @@ function useCountUp(target: number, durationMs = 620): number {
   return display;
 }
 
-type TenderHoverKey = 'ALL' | 'CASH' | 'UPI' | 'CARD';
-
 export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
   state,
   onRestoreState,
@@ -102,8 +100,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
 
   const [showBackupsPanel, setShowBackupsPanel] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [hoveredTender, setHoveredTender] = useState<TenderHoverKey>('ALL');
-  const [hoveredBarIndex, setHoveredBarIndex] = useState<number | null>(null);
   const [productSearch, setProductSearch] = useState('');
   const [filter, setFilter] = useState<CollectionCalendarFilter>({
     mode: 'SINGLE_DATE',
@@ -159,58 +155,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
   const animCardPaise = useCountUp(collections.cardPaise);
   const animAvgPaise = useCountUp(avgBillPaise);
   const animGstPaise = useCountUp(collections.gstCollectedPaise);
-
-  // SVG Donut geometry
-  const donutRadius = 60;
-  const donutCircumference = 2 * Math.PI * donutRadius;
-  const cashArc = (cashPct / 100) * donutCircumference;
-  const upiArc = (upiPct / 100) * donutCircumference;
-  const cardArc = (cardPct / 100) * donutCircumference;
-
-  // Trend chart data: 10-year view shows yearly columns; otherwise shows last 7 active/recent days
-  const trendBars = useMemo(() => {
-    if (filter.mode === 'TEN_YEARS') {
-      return [...collections.yearlyBreakdown]
-        .sort((a, b) => a.year - b.year)
-        .map((yr) => ({
-          label: String(yr.year),
-          valuePaise: yr.revenuePaise,
-          count: yr.billsCount,
-          yearFilter: yr.year,
-        }));
-    }
-    const byDate = new Map<string, { revenuePaise: number; count: number }>();
-    for (const inv of state.invoices) {
-      if (inv.tenantId !== state.activeTenantId) continue;
-      if (inv.status === 'RETURNED') continue;
-      const dKey = toLocalDateKey(new Date(inv.createdAt));
-      const cur = byDate.get(dKey) ?? { revenuePaise: 0, count: 0 };
-      cur.revenuePaise += inv.grandTotalPaise;
-      cur.count += 1;
-      byDate.set(dKey, cur);
-    }
-    const bars: Array<{
-      label: string;
-      valuePaise: number;
-      count: number;
-      dateFilter: string;
-    }> = [];
-    for (let offset = 6; offset >= 0; offset -= 1) {
-      const d = new Date();
-      d.setDate(d.getDate() - offset);
-      const key = toLocalDateKey(d);
-      const entry = byDate.get(key) ?? { revenuePaise: 0, count: 0 };
-      bars.push({
-        label: d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-        valuePaise: entry.revenuePaise,
-        count: entry.count,
-        dateFilter: key,
-      });
-    }
-    return bars;
-  }, [collections.yearlyBreakdown, filter.mode, state.activeTenantId, state.invoices]);
-
-  const maxBarPaise = trendBars.reduce((m, b) => Math.max(m, b.valuePaise), 0);
 
   const activeDateSet = useMemo(() => new Set(collections.activeDates), [collections.activeDates]);
 
@@ -292,15 +236,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
     setViewMonth(next.getMonth());
     setViewYear(next.getFullYear());
   };
-
-  const centerReadout =
-    hoveredTender === 'CASH'
-      ? { label: 'Cash Share', value: formatINR(collections.cashPaise), sub: `${cashPct}% · ${collections.cashCount} bills`, color: '#157f5c' }
-      : hoveredTender === 'UPI'
-        ? { label: 'UPI / QR Share', value: formatINR(collections.upiPaise), sub: `${upiPct}% · ${collections.upiCount} bills`, color: '#C2440F' }
-        : hoveredTender === 'CARD'
-          ? { label: 'Card Share', value: formatINR(collections.cardPaise), sub: `${cardPct}% · ${collections.cardCount} bills`, color: '#0A1428' }
-          : { label: 'Total Collected', value: formatINR(animTotalPaise), sub: `${collections.billsCount} bill(s)`, color: '#0A1428' };
 
   return (
     <div className="space-y-6">
@@ -633,7 +568,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
         >
           {/* Focal Navy Hero Card */}
           <div
-            onMouseEnter={() => setHoveredTender('ALL')}
             className="nex-sheen-card relative overflow-hidden rounded-2xl border border-[#1d3054] bg-gradient-to-br from-[#0A1428] via-[#10203d] to-[#1d3561] p-5 text-white shadow-[0_18px_36px_-18px_rgba(10,20,40,0.62)] nex-kpi-lift animate-kpi-rise stagger-1"
           >
             <div
@@ -661,8 +595,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
 
           {/* Cash Card */}
           <div
-            onMouseEnter={() => setHoveredTender('CASH')}
-            onMouseLeave={() => setHoveredTender('ALL')}
             className="nex-sheen-card nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-2 flex flex-col justify-between cursor-default"
           >
             <div>
@@ -694,8 +626,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
 
           {/* UPI Card */}
           <div
-            onMouseEnter={() => setHoveredTender('UPI')}
-            onMouseLeave={() => setHoveredTender('ALL')}
             className="nex-sheen-card nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-3 flex flex-col justify-between cursor-default"
           >
             <div>
@@ -727,8 +657,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
 
           {/* Card Collection */}
           <div
-            onMouseEnter={() => setHoveredTender('CARD')}
-            onMouseLeave={() => setHoveredTender('ALL')}
             className="nex-sheen-card nex-panel p-5 bg-white nex-kpi-lift animate-kpi-rise stagger-4 flex flex-col justify-between cursor-default"
           >
             <div>
@@ -755,215 +683,6 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                   style={{ width: `${cardPct}%` }}
                 />
               </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Visual Intelligence Grid: Interactive Donut Ring + Trend Pulse Chart */}
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Interactive Payment Donut */}
-          <div className="lg:col-span-5 rounded-2xl border border-[#EBE3D8] bg-gradient-to-br from-[#FFFCF9] to-[#FAF4EC] p-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-5 animate-kpi-rise stagger-2">
-            <div className="relative h-40 w-40 shrink-0">
-              <svg viewBox="0 0 156 156" className="h-full w-full -rotate-90 drop-shadow-xs">
-                <circle
-                  cx="78"
-                  cy="78"
-                  r={donutRadius}
-                  fill="none"
-                  stroke="#e9dfd3"
-                  strokeWidth="18"
-                />
-                {totalRev > 0 && cashPct > 0 && (
-                  <circle
-                    cx="78"
-                    cy="78"
-                    r={donutRadius}
-                    fill="none"
-                    stroke="#157f5c"
-                    strokeWidth={hoveredTender === 'CASH' ? '22' : '18'}
-                    strokeDasharray={`${cashArc} ${donutCircumference}`}
-                    strokeDashoffset={0}
-                    strokeLinecap="butt"
-                    className="transition-all duration-500 ease-out cursor-pointer"
-                    onMouseEnter={() => setHoveredTender('CASH')}
-                    onMouseLeave={() => setHoveredTender('ALL')}
-                  />
-                )}
-                {totalRev > 0 && upiPct > 0 && (
-                  <circle
-                    cx="78"
-                    cy="78"
-                    r={donutRadius}
-                    fill="none"
-                    stroke="#C2440F"
-                    strokeWidth={hoveredTender === 'UPI' ? '22' : '18'}
-                    strokeDasharray={`${upiArc} ${donutCircumference}`}
-                    strokeDashoffset={-cashArc}
-                    strokeLinecap="butt"
-                    className="transition-all duration-500 ease-out cursor-pointer"
-                    onMouseEnter={() => setHoveredTender('UPI')}
-                    onMouseLeave={() => setHoveredTender('ALL')}
-                  />
-                )}
-                {totalRev > 0 && cardPct > 0 && (
-                  <circle
-                    cx="78"
-                    cy="78"
-                    r={donutRadius}
-                    fill="none"
-                    stroke="#0A1428"
-                    strokeWidth={hoveredTender === 'CARD' ? '22' : '18'}
-                    strokeDasharray={`${cardArc} ${donutCircumference}`}
-                    strokeDashoffset={-(cashArc + upiArc)}
-                    strokeLinecap="butt"
-                    className="transition-all duration-500 ease-out cursor-pointer"
-                    onMouseEnter={() => setHoveredTender('CARD')}
-                    onMouseLeave={() => setHoveredTender('ALL')}
-                  />
-                )}
-              </svg>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-4">
-                <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-[#47526B]">
-                  {centerReadout.label}
-                </span>
-                <span
-                  className="font-mono-num text-sm font-extrabold leading-tight mt-0.5 transition-colors"
-                  style={{ color: centerReadout.color }}
-                >
-                  {centerReadout.value}
-                </span>
-                <span className="text-[9.5px] font-medium text-[#647188] mt-0.5">
-                  {centerReadout.sub}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex-1 w-full space-y-2.5 text-xs">
-              <div className="text-[10.5px] font-bold uppercase tracking-[0.15em] text-[#47526B]">
-                Interactive Payment Split
-              </div>
-              {[
-                { key: 'CASH' as const, label: 'Cash', pct: cashPct, amt: collections.cashPaise, dot: 'bg-[#157f5c]', text: 'text-[#157f5c]' },
-                { key: 'UPI' as const, label: 'UPI / QR', pct: upiPct, amt: collections.upiPaise, dot: 'bg-[#C2440F]', text: 'text-[#C2440F]' },
-                { key: 'CARD' as const, label: 'Card', pct: cardPct, amt: collections.cardPaise, dot: 'bg-[#0A1428]', text: 'text-[#0A1428]' },
-              ].map((seg) => (
-                <button
-                  key={seg.key}
-                  type="button"
-                  onMouseEnter={() => setHoveredTender(seg.key)}
-                  onMouseLeave={() => setHoveredTender('ALL')}
-                  onClick={() => setHoveredTender((prev) => (prev === seg.key ? 'ALL' : seg.key))}
-                  className={`w-full flex items-center justify-between rounded-xl border px-3 py-2 transition-all duration-200 cursor-pointer ${
-                    hoveredTender === seg.key
-                      ? 'border-[#C2440F]/50 bg-white shadow-sm translate-x-0.5'
-                      : 'border-[#EBE3D8] bg-white/65 hover:bg-white'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2 font-semibold text-[#0A1428]">
-                    <span className={`h-2.5 w-2.5 rounded-full ${seg.dot}`} />
-                    {seg.label}
-                  </span>
-                  <span className="font-mono-num text-[11px]">
-                    <strong className={seg.text}>{seg.pct}%</strong>{' '}
-                    <span className="text-[#47526B]">· {formatINR(seg.amt)}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Interactive Revenue Pulse Bar Chart */}
-          <div className="lg:col-span-7 rounded-2xl border border-[#EBE3D8] bg-white p-5 flex flex-col justify-between gap-4 animate-kpi-rise stagger-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-[10.5px] font-bold uppercase tracking-[0.15em] text-[#C2440F]">
-                  {filter.mode === 'TEN_YEARS' ? '10-Year Revenue Trend' : 'Last 7 Days Pulse'}
-                </p>
-                <h4 className="font-serif-editorial text-lg font-normal text-[#0A1428]">
-                  {filter.mode === 'TEN_YEARS'
-                    ? 'Annual Store Revenue (Click bar to inspect year)'
-                    : 'Daily Collections Momentum (Click bar to filter day)'}
-                </h4>
-              </div>
-              {hoveredBarIndex !== null && trendBars[hoveredBarIndex] && (
-                <div className="rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3 py-1 font-mono-num text-[11px] font-bold text-[#C2440F] animate-kpi-rise">
-                  {trendBars[hoveredBarIndex].label}: {formatINR(trendBars[hoveredBarIndex].valuePaise)} ({trendBars[hoveredBarIndex].count} bills)
-                </div>
-              )}
-            </div>
-
-            <div className="flex h-44 items-end justify-between gap-2 sm:gap-3 border-b border-[#EBE3D8] pb-2 pt-6 px-1">
-              {trendBars.map((bar, idx) => {
-                const heightPct =
-                  maxBarPaise > 0
-                    ? Math.max(bar.valuePaise > 0 ? 12 : 4, Math.round((bar.valuePaise / maxBarPaise) * 100))
-                    : 6;
-                const isPeak = maxBarPaise > 0 && bar.valuePaise === maxBarPaise;
-                const isHovered = hoveredBarIndex === idx;
-                return (
-                  <button
-                    key={bar.label}
-                    type="button"
-                    onMouseEnter={() => setHoveredBarIndex(idx)}
-                    onMouseLeave={() => setHoveredBarIndex(null)}
-                    onClick={() => {
-                      if ('yearFilter' in bar && bar.yearFilter) {
-                        setFilter({
-                          mode: 'DATE_RANGE',
-                          singleDate: todayKey,
-                          fromDate: `${bar.yearFilter}-01-01`,
-                          toDate: `${bar.yearFilter}-12-31`,
-                        });
-                      } else if ('dateFilter' in bar && bar.dateFilter) {
-                        setFilter((prev) => ({
-                          ...prev,
-                          mode: 'SINGLE_DATE',
-                          singleDate: bar.dateFilter,
-                        }));
-                      }
-                    }}
-                    className="group relative flex h-full flex-1 flex-col items-center justify-end gap-1.5 cursor-pointer"
-                  >
-                    {bar.valuePaise > 0 && (
-                      <span
-                        className={`font-mono-num text-[9.5px] font-bold transition-all duration-200 ${
-                          isHovered || isPeak ? 'text-[#C2440F] -translate-y-0.5' : 'text-[#647188]'
-                        }`}
-                      >
-                        ₹{Math.round(bar.valuePaise / 100)}
-                      </span>
-                    )}
-                    <div className="relative flex w-full max-w-[44px] flex-1 items-end">
-                      <div
-                        className={`w-full rounded-t-xl animate-bar-rise transition-all duration-300 ${
-                          bar.valuePaise <= 0
-                            ? 'bg-[#ede6dd]'
-                            : isPeak
-                              ? 'bg-gradient-to-t from-[#0A1428] via-[#C2440F] to-[#f08344] shadow-[0_8px_18px_-8px_rgba(194,68,15,0.55)]'
-                              : isHovered
-                                ? 'bg-gradient-to-t from-[#C2440F] to-[#f29a63] shadow-[0_8px_16px_-8px_rgba(194,68,15,0.45)]'
-                                : 'bg-gradient-to-t from-[#d96c3b] to-[#f3b58e] group-hover:from-[#C2440F] group-hover:to-[#f08344]'
-                        }`}
-                        style={{
-                          height: `${heightPct}%`,
-                          animationDelay: `${idx * 45}ms`,
-                        }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 px-1">
-              {trendBars.map((bar) => (
-                <span
-                  key={`lbl_${bar.label}`}
-                  className="flex-1 text-center font-mono-num text-[10px] font-semibold text-[#47526B] truncate"
-                >
-                  {bar.label}
-                </span>
-              ))}
             </div>
           </div>
         </div>
