@@ -289,8 +289,18 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
         </div>
       )}
 
+      {calendarOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setCalendarOpen(false)}
+          className="fixed inset-0 z-30"
+        />
+      )}
+
       {/* Collections & Interactive Analytics Suite */}
-      <section className="nex-panel bg-white p-6 space-y-6 animate-kpi-rise stagger-1">
+      <section
+        className={`relative ${calendarOpen ? 'z-40' : 'z-20'} nex-panel bg-white p-6 space-y-6 animate-kpi-rise stagger-1`}
+      >
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-[#EBE3D8] pb-4">
           <div>
             <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
@@ -344,7 +354,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
               </button>
 
               {calendarOpen && (
-                <div className="absolute right-0 top-full z-40 mt-2 w-[330px] sm:w-[370px] rounded-2xl border border-[#EBE3D8] bg-white p-4 shadow-2xl space-y-4 animate-kpi-rise">
+                <div className="absolute right-0 top-full z-50 mt-2 w-[330px] sm:w-[375px] max-h-[76vh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-white p-4 shadow-2xl space-y-4 animate-kpi-rise">
                   <div className="flex items-center justify-between border-b border-[#EBE3D8] pb-2.5">
                     <span className="text-xs font-bold text-[#0A1428]">
                       Revenue Date &amp; Range Picker
@@ -689,7 +699,7 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
       </section>
 
       {/* Ranked Products Bought Intelligence Table */}
-      <section className="nex-panel bg-white overflow-hidden animate-kpi-rise stagger-2">
+      <section className="relative z-10 nex-panel bg-white overflow-hidden animate-kpi-rise stagger-2">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EBE3D8] bg-gradient-to-r from-[#FAF6F0] via-[#FFF9F4] to-[#FAF6F0] px-6 py-4">
           <div className="flex items-center gap-3">
             <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#F2CDB3] bg-white text-[#C2440F] shadow-2xs">
