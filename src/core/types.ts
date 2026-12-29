@@ -247,10 +247,26 @@ export interface RefundApplication {
   reason: string;
   customerNote?: string;
   proofImageUrl?: string;
+  aiVerification?: AiProofVerificationResult;
   legitimacyCheckNote?: string;
   status: 'PENDING_REVIEW' | 'ACCEPTED' | 'REJECTED';
   createdAt: string;
   reviewedAt?: string;
+}
+
+export interface AiProofSignal {
+  label: string;
+  status: 'PASS' | 'WARN' | 'FAIL';
+  detail: string;
+}
+
+export interface AiProofVerificationResult {
+  verdict: 'LIKELY_LEGITIMATE' | 'NEEDS_REVIEW' | 'SUSPICIOUS';
+  confidencePct: number;
+  engine: string;
+  summary: string;
+  proofHash?: string;
+  signals: AiProofSignal[];
 }
 
 export interface ApprovalRequest {

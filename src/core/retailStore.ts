@@ -2,6 +2,7 @@ import { hashSecret, isHashedSecret, verifySecret } from './crypto';
 import { computeAuthoritativeCartTotals, formatINR } from './money';
 import { generateProductImage } from './productArt';
 import type {
+  AiProofVerificationResult,
   ApprovalRequest,
   AuditEvent,
   Branch,
@@ -1569,6 +1570,7 @@ export function submitRefundApplication(
     reason: string;
     customerNote?: string;
     proofImageUrl?: string;
+    aiVerification?: AiProofVerificationResult;
   },
 ): {
   ok: boolean;
@@ -1645,6 +1647,7 @@ export function submitRefundApplication(
     reason,
     customerNote: payload.customerNote?.trim() || undefined,
     proofImageUrl: payload.proofImageUrl || undefined,
+    aiVerification: payload.aiVerification,
     status: 'PENDING_REVIEW',
     createdAt: ts,
   };

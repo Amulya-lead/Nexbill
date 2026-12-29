@@ -19,6 +19,7 @@ const {
   pushSupabaseSnapshot,
 } = require('./supabase-bridge.cjs');
 const { lookupRealProductPhoto } = require('./product-image-service.cjs');
+const { verifyRefundProofServer } = require('./ai-proof-verifier.cjs');
 
 const PORT = Number(process.env.NEXBILL_STORE_PORT || 4310);
 const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB guard against OOM payloads
@@ -258,6 +259,31 @@ const server = http.createServer((req, res) => {
         crashRecovery: 'enabled',
       }),
     );
+    return;
+  }
+
+  if (reqUrl.pathname === '/api/ai/verify-proof' && req.method === 'POST') {
+    void readJsonBodyWithLimit(req)
+      .then(async (body) => {
+        const verification = await verifyRefundProofServer({
+          proofImageUrl: body?.proofImageUrl,
+          reason: body?.reason,
+          itemNames: Array.isArray(body?.itemNames) ? body.itemNames : [],
+          invoiceNumber: body?.invoiceNumber || '',
+          operatingMode: body?.operatingMode || 'STORE',
+          existingProofHashes: Array.isArray(body?.existingProofHashes)
+            ? body.existingProofHashes
+            : [],
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, verification }));
+      })
+      .catch((err) => {
+        res.writeHead(err?.statusCode || 400, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'Bad request' }),
+        );
+      });
     return;
   }
 

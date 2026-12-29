@@ -135,10 +135,11 @@ const MODE_META: Record<
   KIOSK: {
     label: 'Kiosk',
     badgeClass: 'border-[#bde3cf] bg-[#effaf4] text-[#157f5c]',
-    visibleTabs: ['pos', 'inventory', 'out-of-stock', 'payments', 'overview'],
+    visibleTabs: ['pos', 'inventory', 'out-of-stock', 'payments', 'refunds', 'overview'],
     tabLabels: {
       pos: { label: 'Express Counter', subtitle: 'Quick kiosk billing' },
       inventory: { label: 'Quick Menu', subtitle: 'Items & prices' },
+      refunds: { label: 'Refunds', subtitle: 'AI proof check & claims' },
     },
   },
   DARK_STORE: {

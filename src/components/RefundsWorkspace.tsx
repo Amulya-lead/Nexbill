@@ -4,17 +4,20 @@ import {
   Eye,
   FileCheck2,
   ImagePlus,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   X,
   XCircle,
 } from 'lucide-react';
+import { verifyRefundProofWithAi } from '../core/aiProofVerifier';
 import { formatINR } from '../core/money';
 import {
   decideRefundApplication,
   submitRefundApplication,
 } from '../core/retailStore';
-import type { NexBillState } from '../core/types';
+import type { AiProofVerificationResult, NexBillState } from '../core/types';
 
 interface RefundsWorkspaceProps {
   state: NexBillState;
@@ -45,6 +48,8 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
   const [reasonChoice, setReasonChoice] = useState(REFUND_REASONS[0]);
   const [customerNote, setCustomerNote] = useState('');
   const [proofPhotoUrl, setProofPhotoUrl] = useState<string>('');
+  const [aiChecking, setAiChecking] = useState(false);
+  const [aiResult, setAiResult] = useState<AiProofVerificationResult | null>(null);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [verifiedChecked, setVerifiedChecked] = useState<Record<string, boolean>>({});
   const [zoomedProofUrl, setZoomedProofUrl] = useState<string | null>(null);
@@ -76,6 +81,41 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
     }, 0);
   }, [returnQtyMap, selectedInvoice]);
 
+  const tenant = state.tenants.find((t) => t.id === state.activeTenantId);
+  const existingProofHashes = useMemo(
+    () =>
+      allApps
+        .map((a) => a.aiVerification?.proofHash)
+        .filter((h): h is string => Boolean(h)),
+    [allApps],
+  );
+
+  const runAiProofCheck = async (photoDataUrl: string) => {
+    setAiChecking(true);
+    try {
+      const selectedItems = selectedInvoice
+        ? selectedInvoice.lines
+            .filter((l) => (returnQtyMap[l.productId] ?? 0) > 0)
+            .map((l) => l.name)
+        : [];
+      const itemNames =
+        selectedItems.length > 0
+          ? selectedItems
+          : selectedInvoice?.lines.map((l) => l.name) ?? [];
+      const res = await verifyRefundProofWithAi({
+        proofImageUrl: photoDataUrl,
+        reason: reasonChoice,
+        itemNames,
+        invoiceNumber: selectedInvoice?.invoiceNumber ?? '',
+        operatingMode: tenant?.operatingMode ?? 'STORE',
+        existingProofHashes,
+      });
+      setAiResult(res);
+    } finally {
+      setAiChecking(false);
+    }
+  };
+
   const handleProofUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -83,6 +123,8 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setProofPhotoUrl(reader.result);
+        setAiResult(null);
+        void runAiProofCheck(reader.result);
       }
     };
     reader.readAsDataURL(file);
@@ -110,6 +152,7 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
       reason: reasonChoice,
       customerNote,
       proofImageUrl: proofPhotoUrl || undefined,
+      aiVerification: aiResult ?? undefined,
     });
     if (!res.ok) {
       setStatusMsg({ type: 'err', text: res.error ?? 'Could not submit refund application.' });
@@ -119,6 +162,7 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
     setReturnQtyMap({});
     setCustomerNote('');
     setProofPhotoUrl('');
+    setAiResult(null);
     setStatusMsg({
       type: 'ok',
       text: `Refund application submitted for ${selectedInvoice.invoiceNumber}. Verify legitimacy below before accepting.`,
@@ -359,24 +403,92 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
                 </div>
 
                 {proofPhotoUrl && (
-                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[#EBE3D8] bg-white p-2">
-                    <div className="flex items-center gap-2.5">
-                      <img
-                        src={proofPhotoUrl}
-                        alt="Uploaded refund proof"
-                        className="h-12 w-14 rounded-md object-cover border border-[#EBE3D8]"
-                      />
-                      <span className="text-[11px] font-semibold text-[#157f5c]">
-                        Proof image attached cleanly
-                      </span>
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-[#EBE3D8] bg-white p-2">
+                      <div className="flex items-center gap-2.5">
+                        <img
+                          src={proofPhotoUrl}
+                          alt="Uploaded refund proof"
+                          className="h-12 w-14 rounded-md object-cover border border-[#EBE3D8]"
+                        />
+                        <span className="text-[11px] font-semibold text-[#157f5c]">
+                          Proof image attached cleanly
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void runAiProofCheck(proofPhotoUrl)}
+                          disabled={aiChecking}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#EBE3D8] bg-[#FAF6F0] px-2 py-1 text-[11px] font-semibold text-[#0A1428] hover:border-[#C2440F] cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 text-[#C2440F] ${aiChecking ? 'animate-spin' : ''}`} />
+                          Re-check AI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProofPhotoUrl('');
+                            setAiResult(null);
+                          }}
+                          className="text-xs font-semibold text-[#b91c1c] hover:underline cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setProofPhotoUrl('')}
-                      className="text-xs font-semibold text-[#b91c1c] hover:underline cursor-pointer"
-                    >
-                      Remove
-                    </button>
+
+                    {aiChecking && (
+                      <div className="flex items-center gap-2 rounded-lg border border-[#F2CDB3] bg-white px-3 py-2 text-xs font-semibold text-[#C2440F]">
+                        <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+                        AI is inspecting proof photo authenticity &amp; bill match...
+                      </div>
+                    )}
+
+                    {aiResult && !aiChecking && (
+                      <div
+                        className={`rounded-xl border p-3 space-y-2 text-xs ${
+                          aiResult.verdict === 'LIKELY_LEGITIMATE'
+                            ? 'border-[#bde3cf] bg-[#effaf4]'
+                            : aiResult.verdict === 'NEEDS_REVIEW'
+                              ? 'border-[#f3d1a0] bg-[#fff8ec]'
+                              : 'border-[#efb9b9] bg-[#fdf2f2]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-bold text-[#0A1428]">
+                            <Sparkles className="h-3.5 w-3.5 text-[#C2440F]" />
+                            {aiResult.verdict === 'LIKELY_LEGITIMATE'
+                              ? 'AI Verdict: Likely Legitimate'
+                              : aiResult.verdict === 'NEEDS_REVIEW'
+                                ? 'AI Verdict: Needs Careful Review'
+                                : 'AI Verdict: Suspicious / Flagged'}
+                          </span>
+                          <span className="rounded-full bg-white px-2.5 py-0.5 font-mono-num text-[10.5px] font-extrabold text-[#0A1428] border border-black/10">
+                            {aiResult.confidencePct}% confidence
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#47526B]">{aiResult.summary}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {aiResult.signals.map((sig) => (
+                            <span
+                              key={sig.label}
+                              title={sig.detail}
+                              className={`rounded px-2 py-0.5 text-[10px] font-semibold border ${
+                                sig.status === 'PASS'
+                                  ? 'bg-white border-[#bde3cf] text-[#13694b]'
+                                  : sig.status === 'WARN'
+                                    ? 'bg-white border-[#f3d1a0] text-[#9b4809]'
+                                    : 'bg-white border-[#efb9b9] text-[#b91c1c]'
+                              }`}
+                            >
+                              {sig.status === 'PASS' ? '✓' : sig.status === 'WARN' ? '⚠' : '✕'} {sig.label}
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-[9.5px] text-[#647188]">Engine: {aiResult.engine}</p>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -491,7 +603,45 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
                       >
                         {app.proofImageUrl ? '✓ Proof Photo Uploaded' : '⚠ No Proof Photo'}
                       </span>
+                      {app.aiVerification && (
+                        <span
+                          title={app.aiVerification.summary}
+                          className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 border ${
+                            app.aiVerification.verdict === 'LIKELY_LEGITIMATE'
+                              ? 'bg-[#effaf4] border-[#bde3cf] text-[#13694b]'
+                              : app.aiVerification.verdict === 'NEEDS_REVIEW'
+                                ? 'bg-[#fff8ec] border-[#f3d1a0] text-[#9b4809]'
+                                : 'bg-[#fdf2f2] border-[#efb9b9] text-[#b91c1c]'
+                          }`}
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          AI:{' '}
+                          {app.aiVerification.verdict === 'LIKELY_LEGITIMATE'
+                            ? 'Legitimate'
+                            : app.aiVerification.verdict === 'NEEDS_REVIEW'
+                              ? 'Review'
+                              : 'Suspicious'}{' '}
+                          ({app.aiVerification.confidencePct}%)
+                        </span>
+                      )}
                     </div>
+
+                    {app.aiVerification && (
+                      <div className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0]/75 px-3 py-2 text-[11px] text-[#47526B] space-y-1">
+                        <p className="font-semibold text-[#0A1428]">
+                          AI Inspection ({app.aiVerification.engine}):{' '}
+                          <span className="font-normal">{app.aiVerification.summary}</span>
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {app.aiVerification.signals.map((sig) => (
+                            <span key={sig.label} className="text-[10px] font-medium">
+                              {sig.status === 'PASS' ? '✓' : sig.status === 'WARN' ? '⚠' : '✕'}{' '}
+                              {sig.label}: {sig.detail}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#EBE3D8] bg-white p-3 text-xs">
                       <div className="space-y-0.5">
