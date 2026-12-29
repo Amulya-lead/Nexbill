@@ -12,12 +12,15 @@ export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export type SyncStatus = 'PENDING_OUTBOX' | 'IN_FLIGHT' | 'SYNCED_CLOUD' | 'DUPLICATE_SKIPPED';
 
+export type StoreOperatingMode = 'STORE' | 'KIOSK' | 'DARK_STORE';
+
 export interface Tenant {
   id: string;
   name: string;
   legalName: string;
   gstin: string;
   plan: 'ENTERPRISE_PRO' | 'MULTI_BRANCH_SAAS';
+  operatingMode?: StoreOperatingMode;
   city: string;
   managerApprovalPin: string;
 }

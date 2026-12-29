@@ -154,9 +154,13 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
 
   return (
     <div className="space-y-6 animate-card-enter">
-      {/* Header */}
-      <section className="nex-panel border-l-4 border-l-[#C2440F] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-r from-[#FFFCF8] via-white to-[#FFF7F0]">
-        <div>
+      {/* Header with Glow & Sheen */}
+      <section className="nex-sheen-card relative overflow-hidden nex-panel border-l-4 border-l-[#C2440F] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4 bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF1E4] shadow-[0_18px_40px_-24px_rgba(10,20,40,0.18)] animate-kpi-rise">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full bg-[#C2440F]/[0.09] blur-3xl animate-ambient-drift"
+        />
+        <div className="relative">
           <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
             Return Claims &amp; Legitimacy Review
           </p>

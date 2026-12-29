@@ -1,5 +1,82 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+
+const SECRET_PREFIX = 'nbsec$v1$';
+const PBKDF2_ITERATIONS = 2048;
+
+function isHashedSecretNode(val) {
+  return typeof val === 'string' && val.startsWith(SECRET_PREFIX);
+}
+
+function hashSecretNode(plainText) {
+  if (!plainText || typeof plainText !== 'string') return '';
+  if (isHashedSecretNode(plainText)) return plainText;
+  const salt = crypto.randomBytes(16);
+  const dk = crypto.pbkdf2Sync(plainText, salt, PBKDF2_ITERATIONS, 32, 'sha256');
+  return `${SECRET_PREFIX}${salt.toString('hex')}$${dk.toString('hex')}`;
+}
+
+function migrateStateSecretsNode(stateObj) {
+  if (!stateObj || typeof stateObj !== 'object') return stateObj;
+  const nextAdmin = stateObj.platformAdmin
+    ? {
+        ...stateObj.platformAdmin,
+        password: isHashedSecretNode(stateObj.platformAdmin.password)
+          ? stateObj.platformAdmin.password
+          : hashSecretNode(stateObj.platformAdmin.password || ''),
+      }
+    : undefined;
+
+  const nextTenants = Array.isArray(stateObj.tenants)
+    ? stateObj.tenants.map((t) => ({
+        ...t,
+        managerApprovalPin: isHashedSecretNode(t.managerApprovalPin)
+          ? t.managerApprovalPin
+          : hashSecretNode(t.managerApprovalPin || '0000'),
+      }))
+    : [];
+
+  const nextEmployees = Array.isArray(stateObj.employees)
+    ? stateObj.employees.map((e) => ({
+        ...e,
+        password: e.password
+          ? isHashedSecretNode(e.password)
+            ? e.password
+            : hashSecretNode(e.password)
+          : undefined,
+        shiftPin: e.shiftPin
+          ? isHashedSecretNode(e.shiftPin)
+            ? e.shiftPin
+            : hashSecretNode(e.shiftPin)
+          : undefined,
+      }))
+    : [];
+
+  return {
+    ...stateObj,
+    platformAdmin: nextAdmin,
+    tenants: nextTenants,
+    employees: nextEmployees,
+  };
+}
+
+function sanitizeStateForScope(stateObj, scope = 'retail') {
+  if (!stateObj || typeof stateObj !== 'object') return stateObj;
+  if (scope === 'admin') return stateObj;
+  // Never expose platformAdmin credentials hash to Retail OS / public web clients
+  return {
+    ...stateObj,
+    platformAdmin: stateObj.platformAdmin
+      ? {
+          name: stateObj.platformAdmin.name,
+          email: stateObj.platformAdmin.email,
+          password: '__REDACTED__',
+          createdAt: stateObj.platformAdmin.createdAt,
+        }
+      : undefined,
+  };
+}
 
 function getSharedStoreFilePath(appDataOverride) {
   const baseAppData =
@@ -32,11 +109,33 @@ function getLocalTimestampKey(date = new Date()) {
   return `${datePart}_${hh}${mm}${ss}`;
 }
 
-function writeJsonAtomic(targetPath, dataObj) {
+function writeJsonAtomic(targetPath, dataObj, withRecoveryBackup = false) {
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const jsonText = JSON.stringify(dataObj, null, 2);
+  const checksum = crypto.createHash('sha256').update(jsonText, 'utf8').digest('hex');
+
+  if (withRecoveryBackup && fs.existsSync(targetPath)) {
+    try {
+      const existingRaw = fs.readFileSync(targetPath, 'utf8');
+      const existingParsed = JSON.parse(existingRaw);
+      if (existingParsed && Array.isArray(existingParsed.tenants)) {
+        const bakPath = targetPath.replace(/\.json$/i, '.bak.json');
+        fs.writeFileSync(bakPath, existingRaw, 'utf8');
+      }
+    } catch {
+      // Do not overwrite good .bak.json with a corrupted primary file
+    }
+  }
+
   const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(dataObj, null, 2), 'utf8');
+  const fd = fs.openSync(tmpPath, 'w');
+  try {
+    fs.writeFileSync(fd, jsonText, 'utf8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
   try {
     fs.renameSync(tmpPath, targetPath);
   } catch {
@@ -47,20 +146,79 @@ function writeJsonAtomic(targetPath, dataObj) {
       // ignore cleanup
     }
   }
+
+  if (withRecoveryBackup) {
+    try {
+      const shaPath = targetPath.replace(/\.json$/i, '.sha256');
+      fs.writeFileSync(shaPath, checksum, 'utf8');
+    } catch {
+      // non-fatal sidecar write
+    }
+  }
 }
 
-function readStoreSafe(filePath) {
+function tryParseValidStoreFile(candidatePath) {
   try {
-    if (!fs.existsSync(filePath)) return null;
-    const raw = fs.readFileSync(filePath, 'utf8');
+    if (!fs.existsSync(candidatePath)) return null;
+    const raw = fs.readFileSync(candidatePath, 'utf8');
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.tenants) || !Array.isArray(parsed.products)) {
+    const extracted =
+      parsed && parsed.state && Array.isArray(parsed.state.tenants) ? parsed.state : parsed;
+    if (!extracted || !Array.isArray(extracted.tenants) || !Array.isArray(extracted.products)) {
       return null;
     }
-    return parsed;
+    return extracted;
   } catch {
     return null;
   }
+}
+
+function readStoreSafe(filePath) {
+  const primary = tryParseValidStoreFile(filePath);
+  if (primary) {
+    return primary;
+  }
+
+  // Crash-recovery fallback 1: rolling .bak.json
+  const bakPath = filePath.replace(/\.json$/i, '.bak.json');
+  const fromBak = tryParseValidStoreFile(bakPath);
+  if (fromBak) {
+    console.warn('[store-persistence] Primary store unreadable; recovered from .bak.json');
+    try {
+      writeJsonAtomic(filePath, fromBak, false);
+    } catch {
+      // ignore restore write failure
+    }
+    return fromBak;
+  }
+
+  // Crash-recovery fallback 2: newest daily backup
+  try {
+    const { dailyDir } = getBackupDirs(filePath);
+    if (fs.existsSync(dailyDir)) {
+      const files = fs
+        .readdirSync(dailyDir)
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+        .reverse();
+      for (const f of files) {
+        const recovered = tryParseValidStoreFile(path.join(dailyDir, f));
+        if (recovered) {
+          console.warn(`[store-persistence] Recovered store from daily backup ${f}`);
+          try {
+            writeJsonAtomic(filePath, recovered, false);
+          } catch {
+            // ignore restore write failure
+          }
+          return recovered;
+        }
+      }
+    }
+  } catch {
+    // ignore recovery scan error
+  }
+
+  return null;
 }
 
 function mergeArrayByKey(primaryList, secondaryList, keyField = 'id', preferReviewedStatus = false) {
@@ -295,9 +453,10 @@ function writeStoreScopedAtomic(filePath, incomingState, scope = 'retail') {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
   const diskState = readStoreSafe(filePath);
-  const finalState = mergeScopedState(diskState, incomingState, scope);
+  const mergedState = mergeScopedState(diskState, incomingState, scope);
+  const finalState = migrateStateSecretsNode(mergedState);
 
-  writeJsonAtomic(filePath, finalState);
+  writeJsonAtomic(filePath, finalState, true);
   try {
     ensureDailyBackup(filePath, finalState, false);
   } catch {
@@ -387,4 +546,7 @@ module.exports = {
   listBackupCatalog,
   readBackupSnapshot,
   registerDesktopBackupIpc,
+  hashSecretNode,
+  migrateStateSecretsNode,
+  sanitizeStateForScope,
 };

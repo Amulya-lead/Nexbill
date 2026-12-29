@@ -313,6 +313,14 @@ function buildDirectThumbQueries(name: string, category?: string): string[] {
     /^(apple|apples|mango|mangoes|banana|bananas|orange|oranges|tomato|tomatoes|potato|potatoes|onion|onions|carrot|carrots|grape|grapes|lemon|lemons|watermelon|papaya|guava)$/i.test(
       lower,
     );
+  const isPreparedFood =
+    /(burger|pizza|sandwich|wrap|roll|biryani|fries|french fries|noodles|momo|momos|dosa|idli|vada|samosa|puff|patty|pasta|shawarma|taco|hotdog|hot dog|nuggets|wings|kebab|tikka|paratha|naan|curry|soup|salad|cake|pastry|brownie|donut|doughnut|muffin|cupcake|waffle|pancake|ice cream|sundae|milkshake|smoothie|mocktail|mojito|coffee|latte|cappuccino|espresso|chai|tea|juice|lassi|falooda|chaat|pav bhaji|pani puri)/i.test(
+      lower,
+    );
+
+  if (isPreparedFood) {
+    return Array.from(new Set([clean, `${clean} food photo`, `fresh ${clean} served`]));
+  }
 
   const primary = isProduce
     ? `${clean} fruit photo`

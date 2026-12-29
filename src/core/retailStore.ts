@@ -1,3 +1,4 @@
+import { hashSecret, isHashedSecret, verifySecret } from './crypto';
 import { computeAuthoritativeCartTotals, formatINR } from './money';
 import { generateProductImage } from './productArt';
 import type {
@@ -76,11 +77,11 @@ export function authenticatePlatformAdmin(
   const admin = state.platformAdmin ?? {
     name: 'Platform Super Admin',
     email: 'superadmin@nexbill.app',
-    password: 'NexAdmin@2026',
+    password: hashSecret('NexAdmin@2026'),
     createdAt: nowIso(),
   };
   const cleanEmail = input.email.trim().toLowerCase();
-  if (admin.email.toLowerCase() !== cleanEmail || admin.password !== input.password) {
+  if (admin.email.toLowerCase() !== cleanEmail || !verifySecret(input.password, admin.password)) {
     return { ok: false, error: 'Invalid Super Admin email or password.' };
   }
   return { ok: true };
@@ -96,7 +97,7 @@ export function updatePlatformAdminPassword(
   const current = state.platformAdmin ?? {
     name: 'Platform Super Admin',
     email: 'superadmin@nexbill.app',
-    password: 'NexAdmin@2026',
+    password: hashSecret('NexAdmin@2026'),
     createdAt: nowIso(),
   };
   return {
@@ -105,9 +106,45 @@ export function updatePlatformAdminPassword(
       ...state,
       platformAdmin: {
         ...current,
-        password: newPassword.trim(),
+        password: hashSecret(newPassword.trim()),
       },
     },
+  };
+}
+
+export function migrateStateSecrets(state: NexBillState): NexBillState {
+  const nextAdmin = state.platformAdmin
+    ? {
+        ...state.platformAdmin,
+        password: isHashedSecret(state.platformAdmin.password)
+          ? state.platformAdmin.password
+          : hashSecret(state.platformAdmin.password),
+      }
+    : null;
+  const nextTenants = state.tenants.map((t) => ({
+    ...t,
+    managerApprovalPin: isHashedSecret(t.managerApprovalPin)
+      ? t.managerApprovalPin
+      : hashSecret(t.managerApprovalPin),
+  }));
+  const nextEmployees = state.employees.map((e) => ({
+    ...e,
+    password: e.password
+      ? isHashedSecret(e.password)
+        ? e.password
+        : hashSecret(e.password)
+      : undefined,
+    shiftPin: e.shiftPin
+      ? isHashedSecret(e.shiftPin)
+        ? e.shiftPin
+        : hashSecret(e.shiftPin)
+      : undefined,
+  }));
+  return {
+    ...state,
+    platformAdmin: nextAdmin,
+    tenants: nextTenants,
+    employees: nextEmployees,
   };
 }
 
@@ -119,6 +156,7 @@ export function adminProvisionStore(
     gstin: string;
     city: string;
     plan: Tenant['plan'];
+    operatingMode?: Tenant['operatingMode'];
     managerApprovalPin: string;
     branchName: string;
     branchCode: string;
@@ -150,8 +188,9 @@ export function adminProvisionStore(
     legalName: input.legalName.trim() || input.businessName.trim(),
     gstin: cleanGstin || `GST-${cleanCode}-${uid.slice(0, 4).toUpperCase()}`,
     plan: input.plan,
+    operatingMode: input.operatingMode ?? 'STORE',
     city: input.city.trim() || 'India',
-    managerApprovalPin: input.managerApprovalPin.trim(),
+    managerApprovalPin: hashSecret(input.managerApprovalPin.trim()),
   };
 
   const branch: Branch = {
@@ -173,6 +212,40 @@ export function adminProvisionStore(
       tenants: [...state.tenants, tenant],
       branches: [...state.branches, branch],
       sequenceCounters: { ...state.sequenceCounters, [branchId]: 0 },
+    },
+  };
+}
+
+export function adminUpdateStoreOperatingMode(
+  state: NexBillState,
+  tenantId: string,
+  operatingMode: NonNullable<Tenant['operatingMode']>,
+): { ok: boolean; error?: string; state: NexBillState } {
+  const tenant = state.tenants.find((t) => t.id === tenantId);
+  if (!tenant) {
+    return { ok: false, error: 'Store not found.', state };
+  }
+  const ts = nowIso();
+  const audit: AuditEvent = {
+    id: `aud_mode_${Date.now()}`,
+    tenantId,
+    branchId: state.branches.find((b) => b.tenantId === tenantId)?.id ?? 'PLATFORM',
+    actorName: state.platformAdmin?.email ?? 'Platform Admin',
+    actorRole: 'SUPER_ADMIN',
+    action: 'STORE_OPERATING_MODE_CHANGED',
+    entityRef: tenant.gstin,
+    detail: `Changed operating mode of "${tenant.name}" from ${tenant.operatingMode ?? 'STORE'} to ${operatingMode}.`,
+    integrityHash: pseudoHash(`${tenantId}:${operatingMode}:${ts}`),
+    createdAt: ts,
+  };
+  return {
+    ok: true,
+    state: {
+      ...state,
+      tenants: state.tenants.map((t) =>
+        t.id === tenantId ? { ...t, operatingMode } : t,
+      ),
+      auditEvents: [audit, ...state.auditEvents],
     },
   };
 }
@@ -265,8 +338,8 @@ export function adminIssueCredentials(
     branchId: input.branchId,
     name: input.name.trim(),
     email: cleanEmail || undefined,
-    password: cleanEmail ? input.password : undefined,
-    shiftPin: input.shiftPin.trim(),
+    password: cleanEmail && input.password ? hashSecret(input.password) : undefined,
+    shiftPin: hashSecret(input.shiftPin.trim()),
     role: input.role,
     shiftCode: `SHF-${branch.code}-${String(state.employees.length + 1).padStart(2, '0')}`,
     maxDiscountPct: Math.min(35, Math.max(0, Math.trunc(input.maxDiscountPct))),
@@ -307,7 +380,7 @@ export function authenticatePortalLogin(
         Boolean(cleanId) &&
         (e.email?.trim().toLowerCase() === cleanId ||
           (Boolean(e.password) && e.name.trim().toLowerCase() === cleanId)) &&
-        e.password === input.password,
+        verifySecret(input.password ?? '', e.password),
     );
     if (!emp) {
       return { ok: false, error: 'Invalid username/email or password.', state };
@@ -335,7 +408,7 @@ export function authenticatePortalLogin(
     (e) =>
       e.tenantId === branch.tenantId &&
       e.branchId === branch.id &&
-      e.shiftPin === (input.shiftPin ?? '').trim(),
+      verifySecret((input.shiftPin ?? '').trim(), e.shiftPin),
   );
   if (!emp) {
     return { ok: false, error: 'Incorrect Cashier Shift PIN for this branch.', state };
@@ -484,7 +557,7 @@ export function addProduct(
 export function verifyTenantManagerPin(state: NexBillState, pinInput: string): boolean {
   const tenant = state.tenants.find((t) => t.id === state.activeTenantId);
   if (!tenant) return false;
-  return tenant.managerApprovalPin === pinInput.trim();
+  return verifySecret(pinInput.trim(), tenant.managerApprovalPin);
 }
 
 export function adjustProductStockAndPrice(
@@ -1986,8 +2059,8 @@ export function adminResetEmployeeCredentials(
   const updated: Employee = {
     ...existing,
     email: nextEmail || undefined,
-    password: nextEmail ? nextPassword : undefined,
-    shiftPin: nextShiftPin,
+    password: nextEmail && nextPassword ? hashSecret(nextPassword) : undefined,
+    shiftPin: hashSecret(nextShiftPin),
     role: nextRole,
     offlinePinAuthorized: nextRole === 'MANAGER' || nextRole === 'OWNER',
   };

@@ -82,16 +82,19 @@ body {
   border-radius: 1rem;
   box-shadow:
     0 1px 2px rgba(10, 20, 40, 0.03),
-    0 10px 28px -18px rgba(10, 20, 40, 0.14);
-  transition: border-color 180ms ease, box-shadow 220ms ease, transform 220ms ease;
+    0 12px 30px -18px rgba(10, 20, 40, 0.14);
+  transition:
+    border-color 200ms ease,
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nex-panel-hover:hover {
-  border-color: rgba(194, 68, 15, 0.42);
+  border-color: rgba(194, 68, 15, 0.45);
   box-shadow:
-    0 2px 6px rgba(10, 20, 40, 0.04),
-    0 16px 32px -18px rgba(194, 68, 15, 0.24);
-  transform: translateY(-2px);
+    0 2px 8px rgba(10, 20, 40, 0.05),
+    0 18px 36px -18px rgba(194, 68, 15, 0.28);
+  transform: translateY(-2.5px);
 }
 
 .nex-panel-navy {

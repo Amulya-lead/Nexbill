@@ -236,6 +236,53 @@ ipcMain.handle('nexbill:print-receipt', async (_event, receiptHtml) => {
   });
 });
 
+ipcMain.handle('nexbill:save-pdf', async (_event, htmlContent, defaultFileName) => {
+  const pdfWin = new BrowserWindow({
+    show: false,
+    width: 820,
+    height: 1120,
+    backgroundColor: '#ffffff',
+    webPreferences: { sandbox: true },
+  });
+  try {
+    await pdfWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
+    await pdfWin.webContents.executeJavaScript(
+      `(async () => {
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+        await new Promise((r) => setTimeout(r, 140));
+        return true;
+      })()`,
+    );
+    const pdfBuffer = await pdfWin.webContents.printToPDF({
+      printBackground: true,
+      pageSize: 'A4',
+      margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
+    });
+    const targetWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const saveRes = await dialog.showSaveDialog(targetWin, {
+      title: 'Save Stock Activity PDF Backup',
+      defaultPath: defaultFileName || 'NexBill-Stock-Activity.pdf',
+      filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) {
+      return { ok: false, canceled: true, error: 'Save cancelled' };
+    }
+    fs.writeFileSync(saveRes.filePath, pdfBuffer);
+    return { ok: true, filePath: saveRes.filePath };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to generate PDF document.',
+    };
+  } finally {
+    if (!pdfWin.isDestroyed()) {
+      pdfWin.close();
+    }
+  }
+});
+
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   const initialLocal = readStoreSync();

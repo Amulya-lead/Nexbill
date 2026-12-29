@@ -399,3 +399,123 @@ export async function printSaleReceipt(
     });
   });
 }
+
+export interface ActivityPdfEntry {
+  productName: string;
+  reasonLabel: string;
+  deltaQty: number;
+  balanceAfter: number;
+  timeText: string;
+}
+
+export async function printStockActivityPdfReport(opts: {
+  storeName: string;
+  branchName: string;
+  dateHeading: string;
+  entries: ActivityPdfEntry[];
+}): Promise<{ ok: boolean; filePath?: string; error?: string }> {
+  const rowsHtml = opts.entries
+    .map(
+      (e, idx) => `<tr>
+        <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;color:#47526B;">${idx + 1}</td>
+        <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;font-weight:700;color:#0A1428;">${escapeHtml(e.productName)}</td>
+        <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;color:#7a2b0b;font-weight:600;">${escapeHtml(e.reasonLabel)}</td>
+        <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;text-align:right;font-weight:700;color:${e.deltaQty >= 0 ? '#157f5c' : '#C2440F'};">${e.deltaQty >= 0 ? `+${e.deltaQty}` : e.deltaQty}</td>
+        <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;text-align:right;font-weight:700;color:#0A1428;">${e.balanceAfter}</td>
+        <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;text-align:right;color:#47526B;">${escapeHtml(e.timeText)}</td>
+      </tr>`,
+    )
+    .join('');
+
+  const bodyHtml = `<div style="width:720px;max-width:100%;margin:0 auto;background:#ffffff;border:1px solid #e7dfd4;border-radius:12px;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif;color:#0A1428;font-size:12px;">
+    <div style="height:6px;background:linear-gradient(90deg,#0A1428 0%,#C2440F 60%,#F29A63 100%);"></div>
+    <div style="padding:20px 24px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid #ebe3d8;padding-bottom:12px;margin-bottom:14px;">
+        <div>
+          <div style="font-size:10px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:#C2440F;">Stock Activity PDF Backup</div>
+          <h1 style="margin:4px 0 2px;font-family:Georgia,serif;font-size:22px;font-weight:400;color:#0A1428;">${escapeHtml(opts.storeName)}</h1>
+          <div style="font-size:11px;color:#47526B;">Branch: ${escapeHtml(opts.branchName)}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:#47526B;">Archive Period</div>
+          <div style="font-size:14px;font-weight:700;color:#C2440F;">${escapeHtml(opts.dateHeading)}</div>
+          <div style="font-size:10px;color:#647188;">${opts.entries.length} activity record(s)</div>
+        </div>
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+        <thead>
+          <tr style="background:#FAF6F0;border-top:1px solid #0A1428;border-bottom:1px solid #0A1428;text-transform:uppercase;font-size:10px;color:#47526B;">
+            <th style="padding:8px;text-align:left;">#</th>
+            <th style="padding:8px;text-align:left;">Item</th>
+            <th style="padding:8px;text-align:left;">Activity</th>
+            <th style="padding:8px;text-align:right;">Change</th>
+            <th style="padding:8px;text-align:right;">Balance</th>
+            <th style="padding:8px;text-align:right;">Time</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+      <div style="margin-top:16px;padding-top:10px;border-top:1px dashed #d5c9bc;display:flex;justify-content:space-between;font-size:10px;color:#647188;">
+        <span>NexBill Retail OS · Verified Stock Ledger Backup</span>
+        <span>Generated ${new Date().toLocaleString()}</span>
+      </div>
+    </div>
+  </div>`;
+
+  const fullHtml = `<!doctype html><html><head><meta charset="utf-8" /><title>Stock Activity Backup - ${escapeHtml(opts.dateHeading)}</title><style>@page{size:A4;margin:10mm;}*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}body{margin:0;padding:10px;background:#fff;}</style></head><body>${bodyHtml}</body></html>`;
+
+  const safeSlug = opts.dateHeading.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
+  const suggestedFileName = `NexBill-Stock-Activity-${safeSlug || 'backup'}.pdf`;
+
+  if (typeof window !== 'undefined' && window.nexbillDesktop?.saveHtmlAsPdf) {
+    try {
+      const res = await window.nexbillDesktop.saveHtmlAsPdf(fullHtml, suggestedFileName);
+      if (res.ok) {
+        return { ok: true, filePath: res.filePath };
+      }
+      if (res.canceled || res.error === 'Save cancelled') {
+        return { ok: false, error: 'Save cancelled' };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      // If an older Electron main process is still open without nexbill:save-pdf, fall through cleanly
+      if (!msg.includes('No handler registered')) {
+        return { ok: false, error: msg || 'Desktop PDF export failed.' };
+      }
+    }
+  }
+
+  if (typeof window !== 'undefined' && window.nexbillDesktop?.printThermalReceipt) {
+    try {
+      const res = await window.nexbillDesktop.printThermalReceipt(fullHtml);
+      return res.ok ? { ok: true } : { ok: false, error: res.error || 'PDF print cancelled.' };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Desktop print failed.' };
+    }
+  }
+
+  if (typeof document === 'undefined') {
+    return { ok: false, error: 'PDF printing unavailable outside browser.' };
+  }
+
+  let root = document.getElementById('nexbill-print-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'nexbill-print-root';
+    document.body.appendChild(root);
+  }
+  root.innerHTML = bodyHtml;
+
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        try {
+          window.print();
+          resolve({ ok: true });
+        } catch (err) {
+          resolve({ ok: false, error: err instanceof Error ? err.message : 'Print dialog failed.' });
+        }
+      }, 90);
+    });
+  });
+}

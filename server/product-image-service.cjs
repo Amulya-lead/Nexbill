@@ -1,6 +1,9 @@
 const PRODUCE_WORDS =
   /^(apple|apples|mango|mangoes|banana|bananas|orange|oranges|tomato|tomatoes|potato|potatoes|onion|onions|carrot|carrots|grape|grapes|lemon|lemons|watermelon|papaya|guava|pineapple|strawberry|strawberries|ginger|garlic|chilli|chillies|spinach|coriander)$/i;
 
+const PREPARED_FOOD_WORDS =
+  /(burger|pizza|sandwich|wrap|roll|biryani|fries|french fries|noodles|momo|momos|dosa|idli|vada|samosa|puff|patty|pasta|shawarma|taco|hotdog|hot dog|nuggets|wings|kebab|tikka|paratha|naan|curry|soup|salad|cake|pastry|brownie|donut|doughnut|muffin|cupcake|waffle|pancake|ice cream|sundae|milkshake|smoothie|mocktail|mojito|coffee|latte|cappuccino|espresso|chai|tea|juice|lassi|falooda|chaat|pav bhaji|pani puri)/i;
+
 const photoCache = new Map();
 
 function buildProductSearchVariants(name, category = '') {
@@ -13,6 +16,11 @@ function buildProductSearchVariants(name, category = '') {
   if (PRODUCE_WORDS.test(lower)) {
     variants.push(`${clean} fruit photo`);
     variants.push(`fresh ${clean} produce photo`);
+  } else if (PREPARED_FOOD_WORDS.test(lower)) {
+    variants.push(`${clean}`);
+    variants.push(`${clean} food photo`);
+    variants.push(`fresh ${clean} served`);
+    return Array.from(new Set(variants));
   } else if (/(milk|curd|dahi|butter|paneer|ghee|cheese)/.test(lower)) {
     variants.push(`${clean} dairy pack product`);
     variants.push(`${clean} packet india`);

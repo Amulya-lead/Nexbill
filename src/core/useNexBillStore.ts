@@ -44,6 +44,10 @@ export interface NexBillDesktopBridge {
     fileName: string,
   ) => Promise<{ ok?: boolean; canceled?: boolean; filePath?: string }>;
   printThermalReceipt: (receiptHtml: string) => Promise<{ ok: boolean; error?: string }>;
+  saveHtmlAsPdf?: (
+    html: string,
+    defaultFileName?: string,
+  ) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
   syncCloudNow?: () => Promise<NexBillState | null>;
   reloadApp?: () => Promise<{ ok: boolean }>;
   findProductPhoto?: (opts: {

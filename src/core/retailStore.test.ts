@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeAuthoritativeCartTotals, formatINR } from './money';
+import { hashSecret, isHashedSecret, verifySecret } from './crypto';
 import {
   addProduct,
   adjustProductStockAndPrice,
@@ -15,6 +16,7 @@ import {
   computeStoreCollectionsAnalytics,
   decideRefundApplication,
   deleteProduct,
+  migrateStateSecrets,
   processReturnReversal,
   reconcilePendingPayment,
   recordBillingMalpracticeOrCancellation,
@@ -834,5 +836,51 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(html).toContain('You Saved');
     expect(html).toContain('HSN');
     expect(html).not.toContain('Alpha Owner');
+  });
+
+  it('encrypts all passwords and PINs with salted PBKDF2-SHA256, prevents plaintext leakage, and migrates legacy records', () => {
+    const h1 = hashSecret('SecretPass@99');
+    const h2 = hashSecret('SecretPass@99');
+    expect(isHashedSecret(h1)).toBe(true);
+    expect(h1).not.toBe('SecretPass@99');
+    expect(h1).not.toBe(h2); // Unique 16-byte random salt per hash
+    expect(verifySecret('SecretPass@99', h1)).toBe(true);
+    expect(verifySecret('WrongPass', h1)).toBe(false);
+
+    const state = createAdminProvisionedWorkspace();
+    expect(isHashedSecret(state.platformAdmin!.password)).toBe(true);
+    expect(state.platformAdmin!.password).not.toBe('NexAdmin@2026');
+    expect(isHashedSecret(state.tenants[0].managerApprovalPin)).toBe(true);
+    expect(state.tenants[0].managerApprovalPin).not.toBe('9876');
+    expect(verifyTenantManagerPin(state, '9876')).toBe(true);
+    expect(verifyTenantManagerPin(state, '0000')).toBe(false);
+    expect(isHashedSecret(state.employees[0].password)).toBe(true);
+    expect(state.employees[0].password).not.toBe('Password123');
+    expect(isHashedSecret(state.employees[0].shiftPin)).toBe(true);
+    expect(state.employees[0].shiftPin).not.toBe('4321');
+
+    // Legacy plaintext migration test
+    const legacy = {
+      ...state,
+      platformAdmin: { ...state.platformAdmin!, password: 'LegacyPlainPassword' },
+      employees: [{ ...state.employees[0], password: 'LegacyUserPass', shiftPin: '5555' }],
+    };
+    const migrated = migrateStateSecrets(legacy);
+    expect(isHashedSecret(migrated.platformAdmin!.password)).toBe(true);
+    expect(isHashedSecret(migrated.employees[0].password)).toBe(true);
+    expect(isHashedSecret(migrated.employees[0].shiftPin)).toBe(true);
+    expect(
+      authenticatePlatformAdmin(migrated, {
+        email: 'superadmin@nexbill.app',
+        password: 'LegacyPlainPassword',
+      }).ok,
+    ).toBe(true);
+    expect(
+      authenticatePortalLogin(migrated, {
+        mode: 'PORTAL',
+        email: 'owner@alpha.test',
+        password: 'LegacyUserPass',
+      }).ok,
+    ).toBe(true);
   });
 });

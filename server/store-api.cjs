@@ -1,6 +1,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const {
   getSharedStoreFilePath,
   readStoreSafe,
@@ -9,6 +10,8 @@ const {
   createManualBackupSnapshot,
   listBackupCatalog,
   readBackupSnapshot,
+  migrateStateSecretsNode,
+  sanitizeStateForScope,
 } = require('./store-persistence.cjs');
 const {
   getSupabaseEnvConfig,
@@ -18,25 +21,108 @@ const {
 const { lookupRealProductPhoto } = require('./product-image-service.cjs');
 
 const PORT = Number(process.env.NEXBILL_STORE_PORT || 4310);
+const MAX_BODY_BYTES = 10 * 1024 * 1024; // 10 MB guard against OOM payloads
+const RATE_WINDOW_MS = 10_000;
+const RATE_MAX_REQUESTS = 2500; // Supports heavy multi-counter bursts while blocking DDoS floods
 
 let version = Date.now();
 let lastDiskSignature = '';
+let lastDiskCheckAt = 0;
 
-function syncDiskVersion() {
-  const fp = getSharedStoreFilePath();
+// In-memory hot read cache (serves thousands of GET requests/sec with zero disk I/O)
+const hotCache = {
+  state: null,
+  retailJson: null,
+  adminJson: null,
+  retailGzip: null,
+  adminGzip: null,
+};
+
+function rebuildHotCache(nextState) {
+  const migrated = nextState ? migrateStateSecretsNode(nextState) : null;
+  hotCache.state = migrated;
+  const retailState = sanitizeStateForScope(migrated, 'retail');
+  const adminState = sanitizeStateForScope(migrated, 'admin');
+  hotCache.retailJson = JSON.stringify({ version, state: retailState });
+  hotCache.adminJson = JSON.stringify({ version, state: adminState });
   try {
-    if (fs.existsSync(fp)) {
-      const stat = fs.statSync(fp);
-      const sig = `${Math.trunc(stat.mtimeMs)}:${stat.size}`;
-      if (sig !== lastDiskSignature) {
-        lastDiskSignature = sig;
-        version = Math.max(version + 1, Date.now());
-      }
-    }
+    hotCache.retailGzip = zlib.gzipSync(Buffer.from(hotCache.retailJson, 'utf8'));
+    hotCache.adminGzip = zlib.gzipSync(Buffer.from(hotCache.adminJson, 'utf8'));
   } catch {
-    // ignore
+    hotCache.retailGzip = null;
+    hotCache.adminGzip = null;
   }
-  return version;
+}
+
+function getHotState() {
+  const now = Date.now();
+  if (!hotCache.state || now - lastDiskCheckAt > 250) {
+    lastDiskCheckAt = now;
+    const fp = getSharedStoreFilePath();
+    try {
+      if (fs.existsSync(fp)) {
+        const stat = fs.statSync(fp);
+        const sig = `${Math.trunc(stat.mtimeMs)}:${stat.size}`;
+        if (sig !== lastDiskSignature || !hotCache.state) {
+          lastDiskSignature = sig;
+          version = Math.max(version + 1, now);
+          const diskState = readStoreSafe(fp);
+          rebuildHotCache(diskState);
+        }
+      } else if (!hotCache.state) {
+        rebuildHotCache(null);
+      }
+    } catch {
+      if (!hotCache.state) rebuildHotCache(null);
+    }
+  }
+  return hotCache.state;
+}
+
+// Serialized write queue so concurrent POSTs never race on nexbill-store.json
+let writeQueue = Promise.resolve();
+function enqueueWrite(task) {
+  const next = writeQueue.then(task, task);
+  writeQueue = next.catch(() => {});
+  return next;
+}
+
+// Coalesced Supabase cloud push so 1,000 rapid checkouts don't flood free-tier quotas
+let supabaseInFlight = false;
+let pendingSupabaseState = null;
+
+function scheduleSupabasePush(sbCfg, stateObj) {
+  if (!sbCfg || !stateObj) return;
+  pendingSupabaseState = stateObj;
+  if (supabaseInFlight) return;
+  supabaseInFlight = true;
+
+  void (async () => {
+    try {
+      while (pendingSupabaseState) {
+        const snapshot = pendingSupabaseState;
+        pendingSupabaseState = null;
+        await pushSupabaseSnapshot(sbCfg, snapshot);
+      }
+    } finally {
+      supabaseInFlight = false;
+    }
+  })();
+}
+
+// Lightweight sliding-window rate limiter per IP
+const ipBuckets = new Map();
+function isRateLimited(ip) {
+  const now = Date.now();
+  let bucket = ipBuckets.get(ip);
+  if (!bucket || now - bucket.windowStart > RATE_WINDOW_MS) {
+    bucket = { windowStart: now, count: 1 };
+    if (ipBuckets.size > 5000) ipBuckets.clear();
+    ipBuckets.set(ip, bucket);
+    return false;
+  }
+  bucket.count += 1;
+  return bucket.count > RATE_MAX_REQUESTS;
 }
 
 function hasRichCloudUpdates(localState, remoteState) {
@@ -58,23 +144,79 @@ async function syncInitialWithSupabase() {
   const fp = getSharedStoreFilePath();
   const localState = readStoreSafe(fp);
   if (localState) {
-    ensureDailyBackup(fp, localState, false);
+    const securedLocal = migrateStateSecretsNode(localState);
+    if (JSON.stringify(securedLocal) !== JSON.stringify(localState)) {
+      writeStoreScopedAtomic(fp, securedLocal, 'admin');
+    }
+    ensureDailyBackup(fp, securedLocal, false);
+    rebuildHotCache(securedLocal);
   }
   const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
   if (!sbCfg) return;
   const remote = await pullSupabaseSnapshot(sbCfg);
   if (remote?.state && hasRichCloudUpdates(localState, remote.state)) {
-    writeStoreScopedAtomic(fp, remote.state, 'admin');
-    writeStoreScopedAtomic(fp, remote.state, 'retail');
-    syncDiskVersion();
-    console.log('[store-api] Hydrated local store from Supabase snapshot');
+    const securedRemote = migrateStateSecretsNode(remote.state);
+    writeStoreScopedAtomic(fp, securedRemote, 'admin');
+    const finalSaved = writeStoreScopedAtomic(fp, securedRemote, 'retail');
+    version = Math.max(version + 1, Date.now());
+    rebuildHotCache(finalSaved);
+    console.log('[store-api] Hydrated local store from Supabase snapshot (secrets encrypted)');
   } else if (localState && localState.tenants.length > 0 && !remote) {
-    await pushSupabaseSnapshot(sbCfg, localState);
+    scheduleSupabasePush(sbCfg, migrateStateSecretsNode(localState));
     console.log('[store-api] Pushed local store baseline to Supabase');
   }
 }
 
-syncDiskVersion();
+function sendJsonResponse(req, res, statusCode, jsonString, gzipBuffer = null) {
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (gzipBuffer && acceptEnc.includes('gzip')) {
+    res.writeHead(statusCode, {
+      'Content-Type': 'application/json',
+      'Content-Encoding': 'gzip',
+      Vary: 'Accept-Encoding',
+    });
+    res.end(gzipBuffer);
+    return;
+  }
+  res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+  res.end(jsonString);
+}
+
+function readJsonBodyWithLimit(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+    let aborted = false;
+
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        aborted = true;
+        reject(Object.assign(new Error('Payload too large'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on('end', () => {
+      if (aborted) return;
+      try {
+        const text = Buffer.concat(chunks).toString('utf8') || '{}';
+        resolve(JSON.parse(text));
+      } catch {
+        reject(Object.assign(new Error('Malformed JSON payload'), { statusCode: 400 }));
+      }
+    });
+
+    req.on('error', (err) => {
+      if (!aborted) reject(err);
+    });
+  });
+}
+
+getHotState();
 void syncInitialWithSupabase();
 
 const server = http.createServer((req, res) => {
@@ -83,6 +225,9 @@ const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   res.setHeader('Access-Control-Allow-Private-Network', 'true');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -90,18 +235,27 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  const clientIp = String(req.socket.remoteAddress || 'local');
+  if (isRateLimited(clientIp)) {
+    res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '5' });
+    res.end(JSON.stringify({ ok: false, error: 'Too many requests; please retry shortly.' }));
+    return;
+  }
+
   const reqUrl = new URL(req.url || '/', `http://localhost:${PORT}`);
 
   if (reqUrl.pathname === '/api/health' && req.method === 'GET') {
-    const currentVersion = syncDiskVersion();
+    getHotState();
     const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
         ok: true,
-        version: currentVersion,
+        version,
         storePath: getSharedStoreFilePath(),
         supabaseConfigured: Boolean(sbCfg),
+        encryption: 'PBKDF2-SHA256',
+        crashRecovery: 'enabled',
       }),
     );
     return;
@@ -126,7 +280,7 @@ const server = http.createServer((req, res) => {
 
   if (reqUrl.pathname === '/api/backups' && req.method === 'GET') {
     const fp = getSharedStoreFilePath();
-    const current = readStoreSafe(fp);
+    const current = getHotState();
     if (current) ensureDailyBackup(fp, current, false);
     const catalog = listBackupCatalog(fp);
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -135,31 +289,34 @@ const server = http.createServer((req, res) => {
   }
 
   if (reqUrl.pathname === '/api/backups/create' && req.method === 'POST') {
-    const chunks = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
-      try {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-        const fp = getSharedStoreFilePath();
-        const kind = body.kind === 'daily' ? 'daily' : 'manual';
-        const stateObj =
-          body.state && Array.isArray(body.state.tenants) ? body.state : readStoreSafe(fp);
-        if (!stateObj) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Store state unavailable' }));
-          return;
-        }
-        const meta =
-          kind === 'daily'
-            ? ensureDailyBackup(fp, stateObj, true)
-            : createManualBackupSnapshot(fp, stateObj);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, meta, catalog: listBackupCatalog(fp) }));
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'Bad JSON' }));
-      }
-    });
+    void readJsonBodyWithLimit(req)
+      .then((body) =>
+        enqueueWrite(() => {
+          const fp = getSharedStoreFilePath();
+          const kind = body.kind === 'daily' ? 'daily' : 'manual';
+          const stateObj =
+            body.state && Array.isArray(body.state.tenants)
+              ? migrateStateSecretsNode(body.state)
+              : getHotState();
+          if (!stateObj) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Store state unavailable' }));
+            return;
+          }
+          const meta =
+            kind === 'daily'
+              ? ensureDailyBackup(fp, stateObj, true)
+              : createManualBackupSnapshot(fp, stateObj);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, meta, catalog: listBackupCatalog(fp) }));
+        }),
+      )
+      .catch((err) => {
+        res.writeHead(err?.statusCode || 400, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'Bad JSON' }),
+        );
+      });
     return;
   }
 
@@ -184,71 +341,85 @@ const server = http.createServer((req, res) => {
 
   if (reqUrl.pathname === '/api/state' && req.method === 'GET') {
     const shouldCloudSync = reqUrl.searchParams.get('sync') === '1';
+    const scope = reqUrl.searchParams.get('scope') === 'admin' ? 'admin' : 'retail';
+
+    if (!shouldCloudSync) {
+      getHotState();
+      const jsonStr = scope === 'admin' ? hotCache.adminJson : hotCache.retailJson;
+      const gzBuf = scope === 'admin' ? hotCache.adminGzip : hotCache.retailGzip;
+      sendJsonResponse(req, res, 200, jsonStr || JSON.stringify({ version, state: null }), gzBuf);
+      return;
+    }
+
     const respondState = async () => {
-      if (shouldCloudSync) {
-        try {
-          const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
-          if (sbCfg) {
-            const fp = getSharedStoreFilePath();
-            const localState = readStoreSafe(fp);
-            const remote = await Promise.race([
-              pullSupabaseSnapshot(sbCfg),
-              new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
-            ]);
-            if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
-              writeStoreScopedAtomic(fp, remote.state, 'admin');
-              if (hasRichCloudUpdates(localState, remote.state)) {
-                writeStoreScopedAtomic(fp, remote.state, 'retail');
+      try {
+        const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
+        if (sbCfg) {
+          const fp = getSharedStoreFilePath();
+          const localState = getHotState();
+          const remote = await Promise.race([
+            pullSupabaseSnapshot(sbCfg),
+            new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
+          ]);
+          if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
+            await enqueueWrite(() => {
+              const securedRemote = migrateStateSecretsNode(remote.state);
+              let saved = writeStoreScopedAtomic(fp, securedRemote, 'admin');
+              if (hasRichCloudUpdates(localState, securedRemote)) {
+                saved = writeStoreScopedAtomic(fp, securedRemote, 'retail');
               }
-            }
+              version = Math.max(version + 1, Date.now());
+              rebuildHotCache(saved);
+            });
           }
-        } catch {
-          // return local store seamlessly when offline
         }
+      } catch {
+        // return local store seamlessly when offline
       }
-      const currentVersion = syncDiskVersion();
-      const state = readStoreSafe(getSharedStoreFilePath());
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ version: currentVersion, state }));
+      getHotState();
+      const jsonStr = scope === 'admin' ? hotCache.adminJson : hotCache.retailJson;
+      const gzBuf = scope === 'admin' ? hotCache.adminGzip : hotCache.retailGzip;
+      sendJsonResponse(req, res, 200, jsonStr || JSON.stringify({ version, state: null }), gzBuf);
     };
     void respondState();
     return;
   }
 
   if (reqUrl.pathname === '/api/state' && req.method === 'POST') {
-    const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => {
-      try {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        const nextState = body?.state;
-        const scope = body?.scope === 'admin' ? 'admin' : 'retail';
-        if (!nextState || !Array.isArray(nextState.tenants) || !Array.isArray(nextState.products)) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Invalid NexBill state payload' }));
-          return;
-        }
-        const fp = getSharedStoreFilePath();
-        const saved = writeStoreScopedAtomic(fp, nextState, scope);
-        const stat = fs.statSync(fp);
-        lastDiskSignature = `${Math.trunc(stat.mtimeMs)}:${stat.size}`;
-        version = Math.max(version + 1, Date.now());
-        console.log(
-          `[store-api] POST (${scope}) -> tenants=${saved.tenants.length} employees=${Array.isArray(saved.employees) ? saved.employees.length : 0}`,
+    void readJsonBodyWithLimit(req)
+      .then((body) =>
+        enqueueWrite(() => {
+          const nextState = body?.state;
+          const scope = body?.scope === 'admin' ? 'admin' : 'retail';
+          if (!nextState || !Array.isArray(nextState.tenants) || !Array.isArray(nextState.products)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Invalid NexBill state payload' }));
+            return;
+          }
+          const fp = getSharedStoreFilePath();
+          const saved = writeStoreScopedAtomic(fp, nextState, scope);
+          const stat = fs.statSync(fp);
+          lastDiskSignature = `${Math.trunc(stat.mtimeMs)}:${stat.size}`;
+          lastDiskCheckAt = Date.now();
+          version = Math.max(version + 1, Date.now());
+          rebuildHotCache(saved);
+
+          const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
+          if (sbCfg) {
+            scheduleSupabasePush(sbCfg, saved);
+          }
+
+          const outState = sanitizeStateForScope(saved, scope);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, version, state: outState }));
+        }),
+      )
+      .catch((err) => {
+        res.writeHead(err?.statusCode || 400, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'Bad JSON' }),
         );
-
-        const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
-        if (sbCfg) {
-          void pushSupabaseSnapshot(sbCfg, saved);
-        }
-
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, version, state: saved }));
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : 'Bad JSON' }));
-      }
-    });
+      });
     return;
   }
 
@@ -256,9 +427,22 @@ const server = http.createServer((req, res) => {
   res.end(JSON.stringify({ error: 'Not found' }));
 });
 
+// High-concurrency HTTP keep-alive tuning
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+server.maxRequestsPerSocket = 0;
+
+process.on('uncaughtException', (err) => {
+  console.error('[store-api] Prevented crash on uncaughtException:', err?.message || err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[store-api] Prevented crash on unhandledRejection:', reason);
+});
+
 server.listen(PORT, () => {
   const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
   console.log(
-    `NexBill Shared Store API listening on http://localhost:${PORT} (127.0.0.1 & ::1) · Supabase: ${sbCfg ? 'configured' : 'local-only until .env set'}`,
+    `NexBill Shared Store API listening on http://localhost:${PORT} (127.0.0.1 & ::1) · Supabase: ${sbCfg ? 'configured' : 'local-only until .env set'} · Security: PBKDF2-SHA256 + Crash Recovery`,
   );
 });

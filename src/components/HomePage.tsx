@@ -560,29 +560,15 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
           </section>
 
-          {/* 8. Book a Demo Section */}
+          {/* 8. Closing Statement Section (No duplicate Book a demo button) */}
           <section className="py-20 md:py-24 bg-[#FCFAF7]">
-            <div className="mx-auto max-w-3xl px-6 text-center space-y-5">
+            <div className="mx-auto max-w-3xl px-6 text-center space-y-4">
               <h2 className="font-serif-editorial text-[2.1rem] sm:text-[2.85rem] font-normal text-[#0A1428] leading-tight">
                 Give your counter a better day
               </h2>
               <p className="text-[17px] text-[#47526B]">
-                See NexBill at work in a store like yours.
+                Designed for calm checkout floors, accurate branch stock, and reliable offline billing.
               </p>
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDemoSuccess(null);
-                    setDemoError(null);
-                    setShowDemoModal(true);
-                  }}
-                  className="btn-burnt inline-flex items-center gap-2 rounded-lg px-6 py-3.5 text-xs font-semibold cursor-pointer"
-                >
-                  Book a demo
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
             </div>
           </section>
 

@@ -25,13 +25,14 @@ import { InventoryProcurementWorkspace } from './components/InventoryProcurement
 import { PaymentsRiskWorkspace } from './components/PaymentsRiskWorkspace';
 import { OutOfStockWorkspace } from './components/OutOfStockWorkspace';
 import { DamagedStockWorkspace } from './components/DamagedStockWorkspace';
+import { DarkStoreWorkspace } from './components/DarkStoreWorkspace';
+import { KioskPosWorkspace } from './components/KioskPosWorkspace';
 import { RefundsWorkspace } from './components/RefundsWorkspace';
 import {
   switchBranch,
-  switchTenant,
   toggleNetworkMode,
 } from './core/retailStore';
-import type { NexBillState } from './core/types';
+import type { NexBillState, StoreOperatingMode } from './core/types';
 import { useNexBillStore } from './core/useNexBillStore';
 
 type SurfaceView = 'home' | 'login' | 'workspace';
@@ -115,6 +116,43 @@ function clearSavedRetailSession() {
     // ignore
   }
 }
+
+const MODE_META: Record<
+  StoreOperatingMode,
+  {
+    label: string;
+    badgeClass: string;
+    visibleTabs: WorkspaceTab[];
+    tabLabels: Partial<Record<WorkspaceTab, { label: string; subtitle: string }>>;
+  }
+> = {
+  STORE: {
+    label: 'Store',
+    badgeClass: 'border-[#F2CDB3] bg-[#FFF4EC] text-[#C2440F]',
+    visibleTabs: ['pos', 'inventory', 'out-of-stock', 'damaged', 'payments', 'refunds', 'overview'],
+    tabLabels: {},
+  },
+  KIOSK: {
+    label: 'Kiosk',
+    badgeClass: 'border-[#bde3cf] bg-[#effaf4] text-[#157f5c]',
+    visibleTabs: ['pos', 'inventory', 'out-of-stock', 'payments', 'overview'],
+    tabLabels: {
+      pos: { label: 'Express Counter', subtitle: 'Quick kiosk billing' },
+      inventory: { label: 'Quick Menu', subtitle: 'Items & prices' },
+    },
+  },
+  DARK_STORE: {
+    label: 'Dark Store',
+    badgeClass: 'border-[#cfd7e6] bg-[#f1f4f9] text-[#0A1428]',
+    visibleTabs: ['pos', 'inventory', 'out-of-stock', 'damaged', 'payments', 'refunds', 'overview'],
+    tabLabels: {
+      pos: { label: 'Dispatch & Picking', subtitle: 'Pack & bill orders' },
+      inventory: { label: 'Warehouse Stock', subtitle: 'Bins & restocking' },
+      payments: { label: 'Orders & Invoices', subtitle: 'Stored invoices' },
+      refunds: { label: 'Returns', subtitle: 'RTO & proof check' },
+    },
+  },
+};
 
 const NAV_ITEMS: Array<{
   id: WorkspaceTab;
@@ -292,6 +330,16 @@ export function App() {
   }
 
   const tenant = state.tenants.find((t) => t.id === state.activeTenantId) ?? state.tenants[0];
+  const tenantMode: StoreOperatingMode = tenant.operatingMode ?? 'STORE';
+  const modeMeta = MODE_META[tenantMode];
+  const visibleNavItems = NAV_ITEMS.filter((item) => modeMeta.visibleTabs.includes(item.id)).map(
+    (item) => ({
+      ...item,
+      label: modeMeta.tabLabels[item.id]?.label ?? item.label,
+      subtitle: modeMeta.tabLabels[item.id]?.subtitle ?? item.subtitle,
+    }),
+  );
+  const safeActiveTab: WorkspaceTab = modeMeta.visibleTabs.includes(activeTab) ? activeTab : 'pos';
   const tenantBranches = state.branches.filter((b) => b.tenantId === tenant.id);
   const branch = tenantBranches.find((b) => b.id === state.activeBranchId) ?? tenantBranches[0];
   const isOnline = state.networkMode === 'ONLINE';
@@ -350,9 +398,9 @@ export function App() {
             </div>
 
             <nav className="grid grid-cols-2 lg:grid-cols-1 gap-1.5">
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
-                const active = activeTab === item.id;
+                const active = safeActiveTab === item.id;
                 return (
                   <button
                     key={item.id}
@@ -472,22 +520,8 @@ export function App() {
                   <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-[#FFF4EC] border border-[#F2CDB3] text-[#C2440F]">
                     <Building2 className="h-3.5 w-3.5" />
                   </span>
-                  {state.tenants.length > 1 ? (
-                    <select
-                      aria-label="Select Store"
-                      value={tenant.id}
-                      onChange={(e) => commitState(switchTenant(state, e.target.value))}
-                      className="bg-transparent text-xs font-bold text-[#0A1428] focus:outline-none cursor-pointer"
-                    >
-                      {state.tenants.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <span className="text-xs font-bold text-[#0A1428]">{tenant.name}</span>
-                  )}
+                  {/* Strictly locked to signed-in business (zero cross-tenant store switching) */}
+                  <span className="text-xs font-bold text-[#0A1428]">{tenant.name}</span>
                   <span className="text-[#D8CDC0]">·</span>
                   {tenantBranches.length > 1 ? (
                     <select
@@ -508,8 +542,13 @@ export function App() {
                 </div>
 
                 <h1 className="font-serif-editorial text-xl md:text-[1.45rem] font-normal text-[#0A1428]">
-                  {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
+                  {visibleNavItems.find((n) => n.id === safeActiveTab)?.label}
                 </h1>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] ${modeMeta.badgeClass}`}
+                >
+                  {modeMeta.label} Mode
+                </span>
               </div>
 
               <div className="flex items-center gap-2.5">
@@ -560,31 +599,33 @@ export function App() {
           </header>
 
           <main
-            key={activeTab}
+            key={safeActiveTab}
             className="flex-1 px-5 py-6 md:px-8 max-w-[1440px] w-full mx-auto animate-showcase-reveal"
           >
-            {activeTab === 'pos' && (
-              <PosTerminalWorkspace
-                state={state}
-                onUpdateState={commitState}
-              />
-            )}
-            {activeTab === 'inventory' && (
+            {safeActiveTab === 'pos' &&
+              (tenantMode === 'KIOSK' ? (
+                <KioskPosWorkspace state={state} onUpdateState={commitState} />
+              ) : tenantMode === 'DARK_STORE' ? (
+                <DarkStoreWorkspace state={state} onUpdateState={commitState} />
+              ) : (
+                <PosTerminalWorkspace state={state} onUpdateState={commitState} />
+              ))}
+            {safeActiveTab === 'inventory' && (
               <InventoryProcurementWorkspace state={state} onUpdateState={commitState} />
             )}
-            {activeTab === 'out-of-stock' && (
+            {safeActiveTab === 'out-of-stock' && (
               <OutOfStockWorkspace state={state} onUpdateState={commitState} />
             )}
-            {activeTab === 'damaged' && (
+            {safeActiveTab === 'damaged' && (
               <DamagedStockWorkspace state={state} onUpdateState={commitState} />
             )}
-            {activeTab === 'payments' && (
+            {safeActiveTab === 'payments' && (
               <PaymentsRiskWorkspace state={state} onUpdateState={commitState} />
             )}
-            {activeTab === 'refunds' && (
+            {safeActiveTab === 'refunds' && (
               <RefundsWorkspace state={state} onUpdateState={commitState} />
             )}
-            {activeTab === 'overview' && (
+            {safeActiveTab === 'overview' && (
               <OverviewWorkspace
                 state={state}
                 onRestoreState={commitState}

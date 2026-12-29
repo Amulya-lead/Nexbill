@@ -1,3 +1,4 @@
+import { hashSecret } from './crypto';
 import type { Branch, Employee, NexBillState, Product, StockLedgerEntry, Supplier, Tenant } from './types';
 
 export const DEMO_TENANT_ID = 'ten_demo_nexbill';
@@ -26,7 +27,7 @@ const DEMO_TENANT: Tenant = {
   gstin: '29DEMONEX1234K1Z5',
   plan: 'MULTI_BRANCH_SAAS',
   city: 'Bengaluru',
-  managerApprovalPin: '1234',
+  managerApprovalPin: hashSecret('1234'),
 };
 
 const DEMO_BRANCH: Branch = {
@@ -45,8 +46,8 @@ const DEMO_EMPLOYEE: Employee = {
   branchId: DEMO_BRANCH_ID,
   name: 'Demo Operator',
   email: DEMO_CREDENTIALS.email,
-  password: DEMO_CREDENTIALS.password,
-  shiftPin: DEMO_CREDENTIALS.shiftPin,
+  password: hashSecret(DEMO_CREDENTIALS.password),
+  shiftPin: hashSecret(DEMO_CREDENTIALS.shiftPin),
   role: 'OWNER',
   shiftCode: 'SHF-DEM1-01',
   maxDiscountPct: 35,
@@ -61,8 +62,8 @@ const DEMO_CASHIER: Employee = {
   branchId: DEMO_BRANCH_ID,
   name: 'Demo Cashier',
   email: DEMO_CREDENTIALS.cashierEmail,
-  password: DEMO_CREDENTIALS.cashierPassword,
-  shiftPin: DEMO_CREDENTIALS.cashierPin,
+  password: hashSecret(DEMO_CREDENTIALS.cashierPassword),
+  shiftPin: hashSecret(DEMO_CREDENTIALS.cashierPin),
   role: 'CASHIER',
   shiftCode: 'SHF-DEM1-02',
   maxDiscountPct: 5,
@@ -278,7 +279,7 @@ export function createEmptyNexBillState(): NexBillState {
     platformAdmin: {
       name: 'Platform Super Admin',
       email: 'superadmin@nexbill.app',
-      password: 'NexAdmin@2026',
+      password: hashSecret('NexAdmin@2026'),
       createdAt: '2026-12-23T00:00:00.000Z',
     },
     activeTenantId: '',

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { formatINR } from '../core/money';
 import { isPlaceholderArtUrl, resolveProductImage } from '../core/productArt';
+import { printStockActivityPdfReport } from '../core/receiptPrinter';
 import {
   useAutoUpgradeCatalogPhotos,
   useLiveProductPhotoPreview,
@@ -32,6 +33,7 @@ import {
   createPurchaseOrder,
   deleteProduct,
   receivePurchaseOrder,
+  toLocalDateKey,
 } from '../core/retailStore';
 import type { NexBillState, Product } from '../core/types';
 
@@ -65,6 +67,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
   const [selectedProductId, setSelectedProductId] = useState('');
   const [orderQty, setOrderQty] = useState(20);
   const [stockSearch, setStockSearch] = useState('');
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<'ALL' | Product['category']>('ALL');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [restockDraftById, setRestockDraftById] = useState<Record<string, string>>({});
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -72,21 +75,63 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
   const [editSellRupees, setEditSellRupees] = useState('');
   const [editMrpRupees, setEditMrpRupees] = useState('');
   const [editGstRate, setEditGstRate] = useState<0 | 5 | 12 | 18>(5);
+  const [pdfPreview, setPdfPreview] = useState<{
+    heading: string;
+    entries: Array<{
+      id: string;
+      productName: string;
+      reasonLabel: string;
+      deltaQty: number;
+      balanceAfter: number;
+      timeText: string;
+    }>;
+  } | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const branchProducts = state.products.filter(
     (p) => p.tenantId === state.activeTenantId && p.branchId === state.activeBranchId,
   );
+  const categoryOrder: Product['category'][] = [
+    'Fresh & Dairy',
+    'Staples & Grains',
+    'Beverages',
+    'Snacks & Bakery',
+    'Personal Care',
+    'Home Essentials',
+  ];
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const p of branchProducts) {
+      counts[p.category] = (counts[p.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [branchProducts]);
+
   const filteredBranchProducts = useMemo(() => {
     const q = stockSearch.trim().toLowerCase();
-    if (!q) return branchProducts;
-    return branchProducts.filter(
-      (p) =>
+    return branchProducts.filter((p) => {
+      if (selectedCategoryFilter !== 'ALL' && p.category !== selectedCategoryFilter) return false;
+      if (!q) return true;
+      return (
         p.name.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q),
-    );
-  }, [branchProducts, stockSearch]);
+        p.category.toLowerCase().includes(q)
+      );
+    });
+  }, [branchProducts, selectedCategoryFilter, stockSearch]);
+
+  const groupedByCategory = useMemo(() => {
+    const groups: Array<{ category: Product['category']; items: Product[] }> = [];
+    for (const cat of categoryOrder) {
+      const items = filteredBranchProducts.filter((p) => p.category === cat);
+      if (items.length > 0) groups.push({ category: cat, items });
+    }
+    return groups;
+  }, [filteredBranchProducts]);
+
+  const todayKey = toLocalDateKey(new Date());
+  const tenant = state.tenants.find((t) => t.id === state.activeTenantId);
+  const branch = state.branches.find((b) => b.id === state.activeBranchId);
 
   const tenantSuppliers = state.suppliers.filter((s) => s.tenantId === state.activeTenantId);
   const branchPOs = state.purchaseOrders.filter(
@@ -594,19 +639,52 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
             </div>
           ) : (
             <div>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eee7df] px-5 py-3.5 bg-[#faf7f2]">
-                <span className="text-xs font-semibold text-[#3f5273]">
-                  {filteredBranchProducts.length} of {branchProducts.length} items
-                </span>
-                <div className="relative w-full sm:w-64">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7a869c]" />
-                  <input
-                    type="text"
-                    value={stockSearch}
-                    onChange={(e) => setStockSearch(e.target.value)}
-                    placeholder="Search name or barcode..."
-                    className="w-full rounded-lg border border-[#dfd5ca] bg-white py-1.5 pl-8 pr-3 text-xs text-[#071226] focus:border-[#bf430a] focus:outline-none"
-                  />
+              <div className="space-y-3 border-b border-[#eee7df] px-5 py-3.5 bg-[#faf7f2]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs font-semibold text-[#3f5273]">
+                    {filteredBranchProducts.length} of {branchProducts.length} items · Grouped by Category
+                  </span>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#7a869c]" />
+                    <input
+                      type="text"
+                      value={stockSearch}
+                      onChange={(e) => setStockSearch(e.target.value)}
+                      placeholder="Search name or barcode..."
+                      className="w-full rounded-lg border border-[#dfd5ca] bg-white py-1.5 pl-8 pr-3 text-xs text-[#071226] focus:border-[#bf430a] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Category Filter Pills */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryFilter('ALL')}
+                    className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                      selectedCategoryFilter === 'ALL'
+                        ? 'border-[#C2440F] bg-[#C2440F] text-white shadow-2xs'
+                        : 'border-[#dfd5ca] bg-white text-[#47526B] hover:border-[#C2440F]'
+                    }`}
+                  >
+                    All Categories ({branchProducts.length})
+                  </button>
+                  {categoryOrder
+                    .filter((cat) => (categoryCounts[cat] ?? 0) > 0)
+                    .map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedCategoryFilter(cat)}
+                        className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                          selectedCategoryFilter === cat
+                            ? 'border-[#C2440F] bg-[#C2440F] text-white shadow-2xs'
+                            : 'border-[#dfd5ca] bg-white text-[#47526B] hover:border-[#C2440F]'
+                        }`}
+                      >
+                        {cat} ({categoryCounts[cat]})
+                      </button>
+                    ))}
                 </div>
               </div>
               <div className="overflow-x-auto">
@@ -622,13 +700,27 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#eee7df]">
-                    {filteredBranchProducts.map((p) => {
+                    {groupedByCategory.map((group) => (
+                      <React.Fragment key={group.category}>
+                        <tr className="bg-[#FFF8F2] border-y border-[#F2CDB3]/70">
+                          <td colSpan={6} className="px-5 py-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#C2440F]">
+                                {group.category}
+                              </span>
+                              <span className="font-mono-num text-[11px] font-semibold text-[#47526B]">
+                                {group.items.length} item(s)
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                        {group.items.map((p) => {
                       const low = p.stockQty <= p.reorderLevel;
                       return (
                         <React.Fragment key={p.id}>
-                          <tr className="hover:bg-[#faf7f2]/70 transition-colors">
-                          <td className="px-5 py-3">
-                            <div className="flex items-center gap-3">
+                          <tr className="hover:bg-[#faf7f2]/70 transition-colors align-middle">
+                          <td className="px-4 py-3 align-middle">
+                            <div className="flex items-center gap-3 min-w-[180px]">
                               <img
                                 src={resolveProductImage(p)}
                                 alt={p.name}
@@ -638,23 +730,23 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                                     : 'object-contain bg-white p-0.5'
                                 }`}
                               />
-                              <div>
-                                <div className="font-bold text-[#071226]">{p.name}</div>
-                                <div className="text-[11px] text-[#647188]">{p.category}</div>
+                              <div className="min-w-0">
+                                <div className="font-bold text-[#071226] truncate">{p.name}</div>
+                                <div className="text-[11px] text-[#647188] whitespace-nowrap">{p.category}</div>
                               </div>
                             </div>
                           </td>
-                          <td className="px-5 py-3 font-mono-num text-[#4E5968]">{p.barcode}</td>
-                          <td className="px-5 py-3">
+                          <td className="px-4 py-3 align-middle font-mono-num text-[#4E5968] whitespace-nowrap">{p.barcode}</td>
+                          <td className="px-4 py-3 align-middle whitespace-nowrap">
                             <div className="font-mono-num font-bold text-[#071226]">
                               {formatINR(p.sellingPricePaise)}
                             </div>
-                            <div className="font-mono-num text-[10px] text-[#647188]">
+                            <div className="font-mono-num text-[10px] text-[#647188] whitespace-nowrap">
                               MRP {formatINR(p.mrpPaise)} · GST {p.gstRatePct}%
                             </div>
                           </td>
-                          <td className="px-5 py-3">
-                            <div className="flex flex-wrap items-center gap-2">
+                          <td className="px-4 py-3 align-middle whitespace-nowrap">
+                            <div className="inline-flex flex-nowrap items-center gap-2">
                               <div className="inline-flex items-center gap-1 rounded-lg border border-[#dfd5ca] bg-[#faf7f2] px-1.5 py-1">
                                 <button
                                   type="button"
@@ -677,7 +769,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                                 </button>
                               </div>
 
-                              <div className="inline-flex items-center gap-1">
+                              <div className="inline-flex flex-nowrap items-center gap-1">
                                 <input
                                   type="number"
                                   min={1}
@@ -689,7 +781,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                                       [p.id]: e.target.value,
                                     }))
                                   }
-                                  className="w-16 rounded-lg border border-[#dfd5ca] bg-white px-2 py-1 font-mono-num text-xs font-bold text-[#071226]"
+                                  className="w-14 rounded-lg border border-[#dfd5ca] bg-white px-2 py-1 font-mono-num text-xs font-bold text-[#071226]"
                                 />
                                 <button
                                   type="button"
@@ -701,19 +793,19 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                               </div>
                             </div>
                           </td>
-                          <td className="px-5 py-3">
+                          <td className="px-4 py-3 align-middle whitespace-nowrap">
                             {low ? (
-                              <span className="inline-flex items-center gap-1 rounded bg-[#fef3c7] px-2.5 py-0.5 text-[11px] font-bold text-[#b45309]">
+                              <span className="inline-flex items-center gap-1 rounded bg-[#fef3c7] px-2.5 py-0.5 text-[11px] font-bold text-[#b45309] whitespace-nowrap">
                                 <AlertTriangle className="h-3 w-3" />
                                 Low Stock
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded bg-[#ecfdf5] px-2.5 py-0.5 text-[11px] font-bold text-[#157f5c]">
+                              <span className="inline-flex items-center gap-1 rounded bg-[#ecfdf5] px-2.5 py-0.5 text-[11px] font-bold text-[#157f5c] whitespace-nowrap">
                                 In Stock
                               </span>
                             )}
                           </td>
-                          <td className="px-5 py-3 text-right">
+                          <td className="px-4 py-3 align-middle text-right whitespace-nowrap">
                             {confirmDeleteId === p.id ? (
                               <div className="inline-flex items-center gap-1.5">
                                 <button
@@ -894,6 +986,8 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                         </React.Fragment>
                       );
                     })}
+                      </React.Fragment>
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -902,65 +996,183 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
         </div>
       )}
 
-      {subTab === 'ledger' && (
-        <div className="nex-panel overflow-hidden">
-          {branchLedger.length === 0 ? (
-            <div className="py-14 px-6 text-center text-xs text-[#647188]">
-              Stock changes from sales and restocking will appear here.
+      {subTab === 'ledger' && (() => {
+        const formatReason = (reason: string) =>
+          reason === 'SALE_DEDUCTION'
+            ? 'Sold'
+            : reason === 'GOODS_RECEIPT'
+              ? 'Added / Received'
+              : reason === 'RETURN_RESTOCK'
+                ? 'Returned'
+                : 'Stock Adjusted';
+
+        const todayEntries = branchLedger.filter(
+          (e) => toLocalDateKey(new Date(e.createdAt)) === todayKey,
+        );
+        const pastEntries = branchLedger.filter(
+          (e) => toLocalDateKey(new Date(e.createdAt)) !== todayKey,
+        );
+        const pastByDate = new Map<string, typeof branchLedger>();
+        for (const e of pastEntries) {
+          const dk = toLocalDateKey(new Date(e.createdAt));
+          const list = pastByDate.get(dk) ?? [];
+          list.push(e);
+          pastByDate.set(dk, list);
+        }
+        const pastDateKeys = Array.from(pastByDate.keys()).sort((a, b) => b.localeCompare(a));
+
+        const openPdfPreview = (heading: string, list: typeof branchLedger) => {
+          setPdfPreview({
+            heading,
+            entries: list.map((e) => ({
+              id: e.id,
+              productName: e.productName,
+              reasonLabel: formatReason(e.reason),
+              deltaQty: e.deltaQty,
+              balanceAfter: e.balanceAfter,
+              timeText: new Date(e.createdAt).toLocaleString(),
+            })),
+          });
+        };
+
+        const handleExportPdf = (heading: string, list: typeof branchLedger) => {
+          openPdfPreview(heading, list);
+        };
+
+        return (
+          <div className="space-y-5">
+            {/* Today's Live Activity Only (Zero Long Scroll) */}
+            <div className="nex-panel overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eee7df] bg-[#faf7f2] px-5 py-3.5">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#C2440F]">
+                    Today&apos;s Stock Activity
+                  </span>
+                  <h3 className="font-serif-editorial text-lg font-normal text-[#0A1428]">
+                    Today ({todayKey}) · {todayEntries.length} movement(s)
+                  </h3>
+                </div>
+                {todayEntries.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleExportPdf(`Today (${todayKey})`, todayEntries)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#F2CDB3] bg-white px-3 py-1.5 text-xs font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Today&apos;s PDF
+                  </button>
+                )}
+              </div>
+
+              {todayEntries.length === 0 ? (
+                <div className="py-12 px-6 text-center text-xs text-[#647188]">
+                  No stock movements recorded today ({todayKey}) yet. Past dates are archived as PDF backups below.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#f8f5f0] text-[11px] uppercase tracking-wider text-[#647188]">
+                      <tr>
+                        <th className="px-5 py-3 font-semibold">Item</th>
+                        <th className="px-5 py-3 font-semibold">Activity</th>
+                        <th className="px-5 py-3 font-semibold">Change</th>
+                        <th className="px-5 py-3 font-semibold">Balance</th>
+                        <th className="px-5 py-3 font-semibold">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#eee7df]">
+                      {todayEntries.map((entry) => (
+                        <tr key={entry.id} className="hover:bg-[#faf7f2]/70">
+                          <td className="px-5 py-3 font-bold text-[#071226]">{entry.productName}</td>
+                          <td className="px-5 py-3">
+                            <span className="rounded bg-[#f4ece4] px-2 py-0.5 text-[11px] font-bold text-[#7a2b0b]">
+                              {formatReason(entry.reason)}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3 font-mono-num font-bold">
+                            {entry.deltaQty > 0 ? (
+                              <span className="inline-flex items-center gap-0.5 text-[#157f5c]">
+                                <ArrowUpRight className="h-3.5 w-3.5" />+{entry.deltaQty}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-0.5 text-[#bf430a]">
+                                <ArrowDownRight className="h-3.5 w-3.5" />
+                                {entry.deltaQty}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-5 py-3 font-mono-num font-bold text-[#071226]">
+                            {entry.balanceAfter}
+                          </td>
+                          <td className="px-5 py-3 text-[#647188]">
+                            {new Date(entry.createdAt).toLocaleTimeString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#f8f5f0] text-[11px] uppercase tracking-wider text-[#647188]">
-                  <tr>
-                    <th className="px-5 py-3 font-semibold">Item</th>
-                    <th className="px-5 py-3 font-semibold">Activity</th>
-                    <th className="px-5 py-3 font-semibold">Change</th>
-                    <th className="px-5 py-3 font-semibold">Balance</th>
-                    <th className="px-5 py-3 font-semibold">Time</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#eee7df]">
-                  {branchLedger.map((entry) => (
-                    <tr key={entry.id} className="hover:bg-[#faf7f2]/70">
-                      <td className="px-5 py-3 font-bold text-[#071226]">{entry.productName}</td>
-                      <td className="px-5 py-3">
-                        <span className="rounded bg-[#f4ece4] px-2 py-0.5 text-[11px] font-bold text-[#7a2b0b]">
-                          {entry.reason === 'SALE_DEDUCTION'
-                            ? 'Sold'
-                            : entry.reason === 'GOODS_RECEIPT'
-                              ? 'Added / Received'
-                              : entry.reason === 'RETURN_RESTOCK'
-                                ? 'Returned'
-                                : 'Stock Adjusted'}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3 font-mono-num font-bold">
-                        {entry.deltaQty > 0 ? (
-                          <span className="inline-flex items-center gap-0.5 text-[#157f5c]">
-                            <ArrowUpRight className="h-3.5 w-3.5" />+{entry.deltaQty}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-0.5 text-[#bf430a]">
-                            <ArrowDownRight className="h-3.5 w-3.5" />
-                            {entry.deltaQty}
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-5 py-3 font-mono-num font-bold text-[#071226]">
-                        {entry.balanceAfter}
-                      </td>
-                      <td className="px-5 py-3 text-[#647188]">
-                        {new Date(entry.createdAt).toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
+
+            {/* Past Dates Archived as PDF Backups */}
+            {pastDateKeys.length > 0 && (
+              <div className="nex-panel bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EBE3D8] pb-3">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#47526B]">
+                      Archived History
+                    </span>
+                    <h3 className="font-serif-editorial text-lg font-normal text-[#0A1428]">
+                      Past Dates PDF Backup ({pastDateKeys.length} day{pastDateKeys.length === 1 ? '' : 's'})
+                    </h3>
+                    <p className="text-[11px] text-[#47526B]">
+                      Older activity is kept out of the live table to prevent scrolling — download or print any date as PDF below.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportPdf(`All Past Dates (${pastDateKeys.length} days)`, pastEntries)}
+                    className="btn-burnt inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    All Past Dates PDF
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {pastDateKeys.map((dk) => {
+                    const dayList = pastByDate.get(dk) ?? [];
+                    const soldCount = dayList.filter((d) => d.reason === 'SALE_DEDUCTION').length;
+                    const addedCount = dayList.filter((d) => d.deltaQty > 0).length;
+                    return (
+                      <div
+                        key={dk}
+                        className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0]/75 p-4 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <p className="font-mono-num text-sm font-bold text-[#0A1428]">{dk}</p>
+                          <p className="text-[11px] text-[#47526B]">
+                            {dayList.length} records · {soldCount} sold · {addedCount} added
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleExportPdf(dk, dayList)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#F2CDB3] bg-white px-3 py-1.5 text-xs font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors cursor-pointer shrink-0"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          PDF
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {subTab === 'procurement' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -1109,6 +1321,122 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                 Order Restock
               </button>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Stock Activity PDF Backup Preview Modal (Shown on screen + Download PDF) */}
+      {pdfPreview && (
+        <div
+          onClick={() => setPdfPreview(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1428]/45 p-4 backdrop-blur-xs animate-backdrop-fade"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] p-5 sm:p-6 shadow-2xl space-y-4 animate-card-enter"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+                  Stock Activity PDF Backup
+                </span>
+                <h3 className="font-serif-editorial text-xl font-normal text-[#0A1428]">
+                  {pdfPreview.heading} · {pdfPreview.entries.length} record(s)
+                </h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await printStockActivityPdfReport({
+                      storeName: tenant?.name ?? 'NexBill Store',
+                      branchName: branch?.name ?? 'Main Branch',
+                      dateHeading: pdfPreview.heading,
+                      entries: pdfPreview.entries,
+                    });
+                    if (res.ok) {
+                      setNotice({
+                        type: 'ok',
+                        text: res.filePath
+                          ? `Saved PDF backup cleanly to ${res.filePath}`
+                          : `Opened PDF save/print dialog for ${pdfPreview.heading}.`,
+                      });
+                    } else if (res.error && res.error !== 'Save cancelled') {
+                      setNotice({ type: 'err', text: res.error });
+                    }
+                  }}
+                  className="btn-burnt inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download / Save PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfPreview(null)}
+                  aria-label="Close PDF preview"
+                  className="rounded-full border border-[#EBE3D8] bg-white p-1.5 text-[#47526B] hover:border-[#C2440F] hover:text-[#C2440F] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#e7dfd4] bg-white overflow-hidden shadow-sm">
+              <div className="h-1.5 bg-gradient-to-r from-[#0A1428] via-[#C2440F] to-[#F29A63]" />
+              <div className="p-5 space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#EBE3D8] pb-3">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+                      Verified Stock Ledger Backup
+                    </p>
+                    <h4 className="font-serif-editorial text-xl text-[#0A1428]">
+                      {tenant?.name ?? 'NexBill Store'}
+                    </h4>
+                    <p className="text-xs text-[#47526B]">Branch: {branch?.name ?? 'Main Branch'}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] uppercase tracking-wider text-[#47526B]">Archive Period</p>
+                    <p className="font-mono-num text-sm font-bold text-[#C2440F]">
+                      {pdfPreview.heading}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-y border-[#0A1428]/20 bg-[#FAF6F0] text-[10px] uppercase tracking-wider text-[#47526B]">
+                      <tr>
+                        <th className="px-3 py-2">#</th>
+                        <th className="px-3 py-2">Item</th>
+                        <th className="px-3 py-2">Activity</th>
+                        <th className="px-3 py-2 text-right">Change</th>
+                        <th className="px-3 py-2 text-right">Balance</th>
+                        <th className="px-3 py-2 text-right">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EBE3D8]">
+                      {pdfPreview.entries.map((row, idx) => (
+                        <tr key={row.id}>
+                          <td className="px-3 py-2 font-mono-num text-[#47526B]">{idx + 1}</td>
+                          <td className="px-3 py-2 font-bold text-[#0A1428]">{row.productName}</td>
+                          <td className="px-3 py-2 text-[#7a2b0b] font-semibold">{row.reasonLabel}</td>
+                          <td
+                            className={`px-3 py-2 text-right font-mono-num font-bold ${
+                              row.deltaQty >= 0 ? 'text-[#157f5c]' : 'text-[#C2440F]'
+                            }`}
+                          >
+                            {row.deltaQty >= 0 ? `+${row.deltaQty}` : row.deltaQty}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-num font-bold text-[#0A1428]">
+                            {row.balanceAfter}
+                          </td>
+                          <td className="px-3 py-2 text-right text-[#47526B]">{row.timeText}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}

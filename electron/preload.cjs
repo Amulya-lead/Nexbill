@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('nexbillDesktop', {
   createBackupSnapshot: (kind, stateObj) => ipcRenderer.invoke('nexbill:create-backup', kind, stateObj),
   downloadBackupFile: (kind, fileName) => ipcRenderer.invoke('nexbill:download-backup-file', kind, fileName),
   printThermalReceipt: (receiptHtml) => ipcRenderer.invoke('nexbill:print-receipt', receiptHtml),
+  saveHtmlAsPdf: (html, defaultFileName) => ipcRenderer.invoke('nexbill:save-pdf', html, defaultFileName),
   syncCloudNow: () => ipcRenderer.invoke('nexbill:sync-cloud'),
   reloadApp: () => ipcRenderer.invoke('nexbill:reload-app'),
   findProductPhoto: (opts) => ipcRenderer.invoke('nexbill:find-product-photo', opts),
