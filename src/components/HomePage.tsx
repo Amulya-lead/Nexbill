@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
-  Barcode,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -11,10 +10,8 @@ import {
   LogIn,
   PackageCheck,
   Printer,
-  ShieldCheck,
   ShoppingCart,
   Store,
-  Truck,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -61,15 +58,6 @@ const FEATURE_CARDS = [
     icon: WifiOff,
     specs: ['WAL Crash-Safe', 'Zero-Busy Burst', 'Auto Sync'],
   },
-] as const;
-
-const RIBBON_PILLARS = [
-  { label: 'Quick Billing Counters', icon: Barcode },
-  { label: 'Branch Stock Ledger', icon: Layers },
-  { label: 'Offline WAL Durability', icon: ShieldCheck },
-  { label: 'Store · Kiosk · Dark Store', icon: Store },
-  { label: 'Instant Tax Receipts', icon: Printer },
-  { label: 'Express Dispatch Ready', icon: Truck },
 ] as const;
 
 const SHOP_FLOOR_GALLERY = [
@@ -524,7 +512,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           </header>
 
           {/* 2. Hero — Sunlit Architectural Composition (Clean plaster fade into store interior) */}
-          <section className="relative flex flex-col justify-between overflow-hidden bg-[#F7F3ED] min-h-[600px] lg:min-h-[680px]">
+          <section className="relative flex items-center overflow-hidden bg-[#F7F3ED] min-h-[580px] lg:min-h-[650px]">
             <img
               src="./assets/hero-retail-bg.jpg"
               alt="Sunlit architectural retail interior with curved plaster walls, oak islands, and copper pendant lights"
@@ -539,13 +527,8 @@ export const HomePage: React.FC<HomePageProps> = ({
                   'linear-gradient(96deg, rgba(252,250,247,0.97) 0%, rgba(252,250,247,0.91) 35%, rgba(252,250,247,0.48) 54%, rgba(252,250,247,0.06) 72%, rgba(252,250,247,0.0) 86%)',
               }}
             />
-            {/* Bottom warm plinth gradient so hero baseline remains anchored over sunlit flooring */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[#FCFAF7]/90 via-[#FCFAF7]/45 to-transparent"
-            />
 
-            <div className="relative z-10 mx-auto max-w-[1240px] w-full flex-1 flex flex-col justify-between px-6 pt-16 pb-10 md:px-10 md:pt-24 md:pb-12">
+            <div className="relative z-10 mx-auto max-w-[1240px] w-full px-6 py-16 md:px-10 md:py-24">
               <div className="max-w-[610px] space-y-6">
                 <div className="inline-flex items-center gap-2.5 animate-editorial-item">
                   <span className="h-[1.5px] w-5 bg-[#C2440F]" />
@@ -614,57 +597,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                   </button>
                 </div>
               </div>
-
-              {/* Clean Typographic Architectural Base Line (Zero pill/telemetry clutter) */}
-              <div
-                style={{ animationDelay: '680ms' }}
-                className="mt-14 pt-6 border-t border-[#0A1428]/10 grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-2xl animate-editorial-item"
-              >
-                <div className="space-y-0.5">
-                  <p className="font-mono-num text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
-                    01 · Supermarket Store
-                  </p>
-                  <p className="text-xs font-medium text-[#0A1428]">
-                    Full counter billing, stock ledger &amp; tax bills
-                  </p>
-                </div>
-                <div className="space-y-0.5">
-                  <p className="font-mono-num text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
-                    02 · Express Kiosk
-                  </p>
-                  <p className="text-xs font-medium text-[#0A1428]">
-                    Rapid menu checkout &amp; order tokens
-                  </p>
-                </div>
-                <div className="space-y-0.5">
-                  <p className="font-mono-num text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
-                    03 · Dark Store
-                  </p>
-                  <p className="text-xs font-medium text-[#0A1428]">
-                    Aisle bin picking, packing &amp; rider dispatch
-                  </p>
-                </div>
-              </div>
             </div>
           </section>
 
-          {/* 3. Deep Navy Capabilities Ribbon (Smooth architectural loop, pauses on hover) */}
-          <div className="overflow-hidden border-y border-[#1A2A48] bg-[#0A1428] py-3.5 text-[#FCFAF7]">
-            <div className="flex w-max animate-ribbon-loop">
-              {[0, 1].map((dup) => (
-                <div key={dup} className="flex shrink-0 items-center gap-10 pr-10">
-                  {RIBBON_PILLARS.map((pillar) => {
-                    const Icon = pillar.icon;
-                    return (
-                      <div key={`${dup}-${pillar.label}`} className="flex items-center gap-2.5 text-xs font-medium tracking-[0.02em] text-[#E6ECF7]">
-                        <Icon className="h-3.5 w-3.5 text-[#F29A63] shrink-0" />
-                        <span>{pillar.label}</span>
-                        <span aria-hidden="true" className="ml-6 h-1 w-1 rounded-full bg-[#C2440F]" />
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
+          {/* Architectural Seam Transition */}
+          <div className="bg-[#FCFAF7] border-t border-[#EAE0D4]">
+            <div className="mx-auto max-w-[1240px] px-6 md:px-10">
+              <div className="h-px w-full bg-gradient-to-r from-transparent via-[#C2440F]/35 to-transparent" />
             </div>
           </div>
 
