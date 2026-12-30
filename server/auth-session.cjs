@@ -248,6 +248,17 @@ function authenticateRetailRequest(diskState, body, clientIp, secretKey) {
     if (!cleanId || !plainPassword) {
       return { ok: false, status: 400, error: 'Username/email and password are required.' };
     }
+    const adminEmail = (diskState?.platformAdmin?.email || 'superadmin@nexbill.app')
+      .trim()
+      .toLowerCase();
+    if (cleanId === adminEmail) {
+      return {
+        ok: false,
+        status: 403,
+        error:
+          'Super Admin credentials belong on the separate Admin Portal (http://localhost:5174 or NexBill Admin Portal shortcut), not Store Login.',
+      };
+    }
     matchedEmp = (diskState.employees || []).find(
       (e) =>
         (e.email?.trim().toLowerCase() === cleanId ||

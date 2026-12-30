@@ -4,6 +4,7 @@ import {
   decodeTokenClaimsUnsafe,
   getAuthHeaders,
   getAuthToken,
+  hasHardenedDesktopBridge,
   purgeLegacyInsecureStorage,
   readTenantOfflineCache,
   verifySessionServerOrDesktop,
@@ -166,7 +167,7 @@ function loadInitialAuthenticatedState(scope: StoreSyncScope): NexBillState {
     return createEmptyNexBillState();
   }
   try {
-    if (window.nexbillDesktop) {
+    if (hasHardenedDesktopBridge() && window.nexbillDesktop) {
       const desktopState = window.nexbillDesktop.loadStateSync(token);
       if (isValidState(desktopState)) return desktopState;
     }
@@ -217,7 +218,7 @@ export function useNexBillStore(
 
   const pushToStoreApi = useCallback(
     async (next: NexBillState) => {
-      if (typeof window === 'undefined' || window.nexbillDesktop) {
+      if (typeof window === 'undefined' || hasHardenedDesktopBridge()) {
         return;
       }
       const token = getAuthToken(scope);
@@ -274,7 +275,7 @@ export function useNexBillStore(
             ensureBrowserDailyBackup(next, false);
             writeTenantOfflineCache(next);
           }
-          if (window.nexbillDesktop) {
+          if (hasHardenedDesktopBridge() && window.nexbillDesktop) {
             void window.nexbillDesktop.saveState(next, scope, token).then((res) => {
               if (res?.ok && isValidState(res.state)) {
                 const synced = mergeIncomingState(stateRef.current, res.state);
@@ -311,7 +312,7 @@ export function useNexBillStore(
       const token = getAuthToken(scope);
       if (!token) return null;
 
-      if (window.nexbillDesktop) {
+      if (hasHardenedDesktopBridge() && window.nexbillDesktop) {
         const verified = await verifySessionServerOrDesktop(scope);
         if (verified.unauthorized) {
           handleUnauthorized();
@@ -378,7 +379,7 @@ export function useNexBillStore(
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let cleanupDesktop: (() => void) | undefined;
-    if (window.nexbillDesktop?.onStateUpdated) {
+    if (hasHardenedDesktopBridge() && window.nexbillDesktop?.onStateUpdated) {
       cleanupDesktop = window.nexbillDesktop.onStateUpdated((incoming) => {
         if (!getAuthToken(scope)) return;
         if (isValidState(incoming)) {

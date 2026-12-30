@@ -43,6 +43,14 @@ export interface ServerSessionMeta {
   exp: number;
 }
 
+export function hasHardenedDesktopBridge(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.nexbillDesktop?.authVerifySession) &&
+    Boolean(window.nexbillDesktop?.authLogout)
+  );
+}
+
 export function getApiBaseCandidates(): string[] {
   const candidates: string[] = [];
   if (typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
@@ -186,7 +194,7 @@ export async function fetchAuthDirectory(
   scope: AuthScope,
   sync = true,
 ): Promise<AuthDirectorySummary> {
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.getAuthDirectory) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.getAuthDirectory) {
     try {
       return await window.nexbillDesktop.getAuthDirectory(scope);
     } catch {
@@ -218,7 +226,7 @@ export async function loginRetailServerOrDesktop(payload: {
   session?: ServerSessionMeta;
   state?: NexBillState;
 }> {
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.authLogin) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.authLogin) {
     const res = await window.nexbillDesktop.authLogin(payload);
     if (res.ok && res.token && res.state) {
       setAuthToken('retail', res.token);
@@ -269,7 +277,7 @@ export async function loginAdminServerOrDesktop(payload: {
   session?: ServerSessionMeta;
   state?: NexBillState;
 }> {
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.authAdminLogin) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.authAdminLogin) {
     const res = await window.nexbillDesktop.authAdminLogin(payload);
     if (res.ok && res.token) {
       setAuthToken('admin', res.token);
@@ -321,7 +329,7 @@ export async function verifySessionServerOrDesktop(scope: AuthScope): Promise<{
     return { ok: false, unauthorized: true };
   }
 
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.authVerifySession) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.authVerifySession) {
     const res = await window.nexbillDesktop.authVerifySession(token, scope);
     if (res.ok && res.state) {
       if (scope === 'retail') writeTenantOfflineCache(res.state);
@@ -373,7 +381,7 @@ export async function verifySessionServerOrDesktop(scope: AuthScope): Promise<{
 export async function logoutServerOrDesktop(scope: AuthScope): Promise<void> {
   const token = getAuthToken(scope);
   try {
-    if (token && typeof window !== 'undefined' && window.nexbillDesktop?.authLogout) {
+    if (token && hasHardenedDesktopBridge() && window.nexbillDesktop?.authLogout) {
       await window.nexbillDesktop.authLogout(token);
     } else if (token) {
       await fetchFirstReachable('/auth/logout', {
@@ -393,7 +401,7 @@ export async function changeAdminPasswordServerOrDesktop(
   const token = getAuthToken('admin');
   if (!token) return { ok: false, error: 'Admin session expired.' };
 
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.changeAdminPassword) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.changeAdminPassword) {
     const res = await window.nexbillDesktop.changeAdminPassword(
       token,
       currentPassword,
@@ -430,7 +438,7 @@ export async function verifyManagerPinServerOrDesktop(
   const token = getAuthToken('retail');
   if (!token) return { ok: false, error: 'Authentication required.' };
 
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.verifyManagerPin) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.verifyManagerPin) {
     return window.nexbillDesktop.verifyManagerPin(token, pin);
   }
 

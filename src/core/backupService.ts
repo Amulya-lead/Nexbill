@@ -1,4 +1,4 @@
-import { getAuthHeaders, getAuthToken } from './authClient';
+import { getAuthHeaders, getAuthToken, hasHardenedDesktopBridge } from './authClient';
 import type {
   BackupCatalogSummary,
   BackupSnapshotMeta,
@@ -144,7 +144,7 @@ export async function fetchBackupCatalog(state: NexBillState): Promise<BackupCat
 
   const token = getAuthToken('retail');
 
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.listBackups) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.listBackups) {
     try {
       const desktopCatalog = await window.nexbillDesktop.listBackups(token);
       if (desktopCatalog?.ok) {
@@ -227,7 +227,7 @@ export async function createBackupNow(
 
   const token = getAuthToken('retail');
 
-  if (typeof window !== 'undefined' && window.nexbillDesktop) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop) {
     if (kind === 'manual' && alsoDownloadManual && window.nexbillDesktop.exportBackup) {
       const exp = await window.nexbillDesktop.exportBackup(state, token);
       if (exp.ok) {
@@ -306,7 +306,7 @@ export async function downloadArchivedBackup(
   fallbackState: NexBillState,
 ): Promise<boolean> {
   const token = getAuthToken('retail');
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.downloadBackupFile) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.downloadBackupFile) {
     try {
       const res = await window.nexbillDesktop.downloadBackupFile(meta.kind, meta.fileName, token);
       if (res?.ok) return true;

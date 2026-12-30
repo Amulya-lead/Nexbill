@@ -1,4 +1,4 @@
-import { getAuthHeaders, getAuthToken } from './authClient';
+import { getAuthHeaders, getAuthToken, hasHardenedDesktopBridge } from './authClient';
 import type { Product } from './types';
 
 interface Palette {
@@ -356,7 +356,7 @@ export async function fetchRealProductPhoto(opts: {
   const variant = Math.max(0, Math.trunc(opts.variant || 0));
   if (!cleanName && !cleanBarcode) return null;
 
-  if (typeof window !== 'undefined' && window.nexbillDesktop?.findProductPhoto) {
+  if (hasHardenedDesktopBridge() && window.nexbillDesktop?.findProductPhoto) {
     try {
       const res = await window.nexbillDesktop.findProductPhoto(
         {

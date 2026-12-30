@@ -1022,7 +1022,17 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     );
     expect(preservedEmp.password.startsWith('nbsec$scrypt$')).toBe(true);
 
-    // 7. Signed token verification, tampering rejection & logout revocation
+    // 7. Signed token verification, tampering rejection & logout revocation & admin-on-retail hint
+    const adminHint = authSession.authenticateRetailRequest(
+      loginRes.upgradedState,
+      { mode: 'PORTAL', email: 'superadmin@nexbill.app', password: 'NexAdmin@2026' },
+      '10.0.0.50',
+      secretKey,
+    );
+    expect(adminHint.ok).toBe(false);
+    expect(adminHint.status).toBe(403);
+    expect(adminHint.error).toContain('Admin Portal');
+
     const validCheck = authSession.verifySessionToken(secretKey, loginRes.token, 'retail', loginRes.upgradedState);
     expect(validCheck.ok).toBe(true);
     const scopeCheck = authSession.verifySessionToken(secretKey, loginRes.token, 'admin', loginRes.upgradedState);

@@ -346,12 +346,13 @@ const server = http.createServer((req, res) => {
   if (reqUrl.pathname === '/api/auth/directory' && req.method === 'GET') {
     const scope = reqUrl.searchParams.get('scope') === 'admin' ? 'admin' : 'retail';
     const current = getHotState();
+    sendJsonObj(res, 200, {
+      ok: true,
+      ...getPublicLoginDirectory(current, scope === 'admin'),
+    });
     const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
     if (reqUrl.searchParams.get('sync') === '1' && sbCfg) {
-      void Promise.race([
-        pullSupabaseSnapshot(sbCfg),
-        new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
-      ])
+      void pullSupabaseSnapshot(sbCfg)
         .then(async (remote) => {
           if (remote?.state && hasRichCloudUpdates(getHotState(), remote.state)) {
             await enqueueWrite(() => {
@@ -362,23 +363,9 @@ const server = http.createServer((req, res) => {
               rebuildHotCache(saved);
             });
           }
-          sendJsonObj(res, 200, {
-            ok: true,
-            ...getPublicLoginDirectory(getHotState(), scope === 'admin'),
-          });
         })
-        .catch(() => {
-          sendJsonObj(res, 200, {
-            ok: true,
-            ...getPublicLoginDirectory(current, scope === 'admin'),
-          });
-        });
-      return;
+        .catch(() => {});
     }
-    sendJsonObj(res, 200, {
-      ok: true,
-      ...getPublicLoginDirectory(current, scope === 'admin'),
-    });
     return;
   }
 
@@ -390,6 +377,7 @@ const server = http.createServer((req, res) => {
           const current = getHotState();
           const authRes = authenticateRetailRequest(current, body, clientIp, serverSecret);
           if (!authRes.ok) {
+            console.log(`[auth] retail ${body?.mode || 'PORTAL'} failed -> ${authRes.status || 401}`);
             sendJsonObj(res, authRes.status || 401, { ok: false, error: authRes.error });
             return;
           }
@@ -429,6 +417,7 @@ const server = http.createServer((req, res) => {
           const current = getHotState();
           const authRes = authenticateAdminRequest(current, body, clientIp, serverSecret);
           if (!authRes.ok) {
+            console.log(`[auth] admin login failed -> ${authRes.status || 401}`);
             sendJsonObj(res, authRes.status || 401, { ok: false, error: authRes.error });
             return;
           }
