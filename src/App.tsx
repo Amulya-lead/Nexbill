@@ -126,7 +126,7 @@ const MODE_META: Record<
     badgeClass: 'border-[#cfd7e6] bg-[#f1f4f9] text-[#0A1428]',
     visibleTabs: ['pos', 'inventory', 'out-of-stock', 'damaged', 'payments', 'refunds', 'overview'],
     tabLabels: {
-      pos: { label: 'App Orders & Dispatch', subtitle: 'Swiggy, Blinkit & picking' },
+      pos: { label: 'App Orders & Dispatch', subtitle: '2-way external interfaces' },
       inventory: { label: 'Warehouse Stock', subtitle: 'Bins & app catalog sync' },
       payments: { label: 'Dispatch Archive', subtitle: 'Fulfilled packing slips' },
       refunds: { label: 'Returns', subtitle: 'RTO & proof check' },
@@ -167,6 +167,7 @@ export function App() {
     state,
     isDesktopApp,
     commitState,
+    commitStateAndFlush,
     applyAuthenticatedState,
     clearWorkspaceData,
   } = useNexBillStore('retail', {
@@ -562,12 +563,22 @@ export function App() {
               (tenantMode === 'KIOSK' ? (
                 <KioskPosWorkspace state={state} onUpdateState={commitState} />
               ) : tenantMode === 'DARK_STORE' ? (
-                <DarkStoreWorkspace state={state} onUpdateState={commitState} />
+                <DarkStoreWorkspace
+                  state={state}
+                  onUpdateState={commitState}
+                  onFlushState={commitStateAndFlush}
+                  onApplyServerState={applyAuthenticatedState}
+                />
               ) : (
                 <PosTerminalWorkspace state={state} onUpdateState={commitState} />
               ))}
             {safeActiveTab === 'inventory' && (
-              <InventoryProcurementWorkspace state={state} onUpdateState={commitState} />
+              <InventoryProcurementWorkspace
+                state={state}
+                onUpdateState={commitState}
+                onFlushState={commitStateAndFlush}
+                onApplyServerState={applyAuthenticatedState}
+              />
             )}
             {safeActiveTab === 'out-of-stock' && (
               <OutOfStockWorkspace state={state} onUpdateState={commitState} />

@@ -30,6 +30,7 @@ import {
   switchTenant,
   syncOutboxToCloud,
   toggleNetworkMode,
+  updateDarkStoreChannelEndpoints,
   updatePlatformAdminPassword,
   verifyTenantManagerPin,
 } from './retailStore';
@@ -1184,7 +1185,7 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(storeOwnerLogin.session.employeeId).toBe(sharedEmailEmp.employee!.id);
   });
 
-  it('connects Dark Store delivery apps (Swiggy/Blinkit), fetches orders idempotently via webhook, and interlinks Warehouse Stock', async () => {
+  it('connects any external 2-way interface, fetches orders idempotently via webhook, updates endpoints, and interlinks Warehouse Stock', async () => {
     const { createRequire } = await import('module');
     const req = createRequire(import.meta.url);
     const persistence = req('../../server/store-persistence.cjs');
@@ -1204,7 +1205,7 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
       activeCounters: 2,
     });
     expect(s.ok).toBe(true);
-    dsState = s.state;
+    dsState = switchTenant(s.state, s.tenant!.id);
 
     const prodRes = addProduct(dsState, {
       name: 'Fresh Tender Coconut 1pc',
@@ -1217,55 +1218,77 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     dsState = prodRes.state;
     const coconut = resolveProductByScan(dsState, '890900112233')!;
 
-    // 1. Connect Swiggy Instamart channel
+    // 1. Connect any arbitrary external interface in 2-way mode
     const chRes = connectDarkStoreChannel(dsState, {
-      provider: 'SWIGGY_INSTAMART',
-      storeCode: 'SWG-KRM-01',
+      interfaceName: 'FreshBasket Web',
+      interfaceKind: 'WEB_STOREFRONT',
+      storeCode: 'FBW-KRM-01',
+      feedUrl: 'https://freshbasket.test/api/orders',
+      callbackUrl: 'https://freshbasket.test/api/nexbill-sync',
     });
     expect(chRes.ok).toBe(true);
     expect(chRes.channel?.webhookToken).toBeTruthy();
+    expect(chRes.channel?.callbackUrl).toBe('https://freshbasket.test/api/nexbill-sync');
     dsState = chRes.state;
 
-    // 2. External partner webhook ingests order: 1 item matched by barcode + 1 unmapped external item
-    const hookRes = persistence.ingestExternalDarkStoreOrderNode(dsState, chRes.channel, {
-      externalOrderId: 'SWG-99401',
-      deliveryZone: 'Koramangala Block 4',
-      items: [
-        { barcode: '890900112233', name: 'Tender Coconut', qty: 3 },
-        { sku: 'EXT-UNKNOWN-7', name: 'Fresh Mango Pack', qty: 1, priceRupees: 120 },
-      ],
+    // 2. Edit interface endpoints dynamically
+    const updRes = updateDarkStoreChannelEndpoints(dsState, chRes.channel!.id, {
+      callbackUrl: 'https://freshbasket.test/api/v2/sync',
     });
+    expect(updRes.ok).toBe(true);
+    dsState = updRes.state;
+    expect(dsState.darkStoreChannels?.[0]?.callbackUrl).toBe('https://freshbasket.test/api/v2/sync');
+
+    // 3. External interface webhook ingests order: 1 item matched by barcode + 1 unmapped external item
+    const hookRes = persistence.ingestExternalDarkStoreOrderNode(
+      dsState,
+      dsState.darkStoreChannels![0],
+      {
+        externalOrderId: 'FBW-99401',
+        deliveryZone: 'Koramangala Block 4',
+        items: [
+          { barcode: '890900112233', name: 'Tender Coconut', qty: 3 },
+          { sku: 'EXT-UNKNOWN-7', name: 'Fresh Mango Pack', qty: 1, priceRupees: 120 },
+        ],
+      },
+    );
     expect(hookRes.ok).toBe(true);
     expect(hookRes.duplicate).toBe(false);
+    expect(hookRes.order?.sourceAppName).toBe('FreshBasket Web');
     expect(hookRes.order?.items[0]?.linkStatus).toBe('LINKED');
     expect(hookRes.order?.items[0]?.productId).toBe(coconut.id);
     expect(hookRes.order?.items[1]?.linkStatus).toBe('NEEDS_MAPPING');
     dsState = hookRes.state;
 
-    // 3. Replaying same externalOrderId does not duplicate the order
-    const dupRes = persistence.ingestExternalDarkStoreOrderNode(dsState, chRes.channel, {
-      externalOrderId: 'SWG-99401',
-      items: [{ barcode: '890900112233', qty: 3 }],
-    });
+    // 4. Replaying same externalOrderId does not duplicate the order
+    const dupRes = persistence.ingestExternalDarkStoreOrderNode(
+      dsState,
+      dsState.darkStoreChannels![0],
+      {
+        externalOrderId: 'FBW-99401',
+        items: [{ barcode: '890900112233', qty: 3 }],
+      },
+    );
     expect(dupRes.ok).toBe(true);
     expect(dupRes.duplicate).toBe(true);
     expect(dsState.darkStoreOrders).toHaveLength(1);
 
-    // 4. Link unmapped item directly to Warehouse Stock product
+    // 5. Link unmapped item directly to Warehouse Stock product
     const linked = linkDarkStoreOrderItemToProduct(dsState, hookRes.order.id, 1, coconut.id);
     expect(linked.ok).toBe(true);
     dsState = linked.state;
     expect(dsState.darkStoreOrders?.[0]?.items[1]?.linkStatus).toBe('LINKED');
 
-    // 5. Frontend ingest also creates sequential catalog-linked orders cleanly
+    // 6. Frontend ingest also creates sequential catalog-linked orders for any custom interface name
     const secondOrd = ingestDarkStoreAppOrder(dsState, {
       channelId: chRes.channel!.id,
-      sourceApp: 'BLINKIT',
-      externalOrderId: 'BLK-55210',
+      sourceAppName: 'LocalMart ERP',
+      externalOrderId: 'LME-55210',
       rawItems: [{ sku: coconut.sku, qty: 2 }],
     });
     expect(secondOrd.ok).toBe(true);
     expect(secondOrd.order?.orderNumber).toBe('DS-1002');
+    expect(secondOrd.order?.sourceAppName).toBe('LocalMart ERP');
     expect(secondOrd.order?.items[0]?.productId).toBe(coconut.id);
   });
 });

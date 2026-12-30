@@ -8,6 +8,8 @@ const {
   mergeScopedState,
   writeJsonAtomicAsync,
   writeStoreScopedAtomic,
+  appendChannelSyncLogNode,
+  buildChannelCatalogPayloadNode,
   ingestExternalDarkStoreOrderNode,
   appendWalRecordAsync,
   clearWalFileAsync,
@@ -830,12 +832,40 @@ function createStoreApiApp(options = {}) {
       return;
     }
 
+    if (reqUrl.pathname.startsWith('/api/darkstore/catalog/') && req.method === 'GET') {
+      const channelToken = decodeURIComponent(
+        reqUrl.pathname.slice('/api/darkstore/catalog/'.length).split('/')[0] || '',
+      ).trim();
+      if (!channelToken) {
+        sendJsonObj(res, 400, { ok: false, error: 'Missing interface token.' });
+        return;
+      }
+      const diskState = getHotState(true);
+      const channel = (diskState?.darkStoreChannels || []).find(
+        (c) => c && c.webhookToken === channelToken,
+      );
+      if (!channel) {
+        sendJsonObj(res, 404, { ok: false, error: 'Unknown interface token.' });
+        return;
+      }
+      if (channel.status !== 'CONNECTED') {
+        sendJsonObj(res, 409, {
+          ok: false,
+          error: `${channel.interfaceName || 'Interface'} connection is currently paused.`,
+        });
+        return;
+      }
+      const payload = buildChannelCatalogPayloadNode(diskState, channel);
+      sendJsonObj(res, 200, payload);
+      return;
+    }
+
     if (reqUrl.pathname.startsWith('/api/darkstore/webhook/') && req.method === 'POST') {
       const channelToken = decodeURIComponent(
         reqUrl.pathname.slice('/api/darkstore/webhook/'.length).split('/')[0] || '',
       ).trim();
       if (!channelToken) {
-        sendJsonObj(res, 400, { ok: false, error: 'Missing partner webhook token.' });
+        sendJsonObj(res, 400, { ok: false, error: 'Missing interface webhook token.' });
         return;
       }
       void readJsonBodyWithLimit(req)
@@ -846,13 +876,13 @@ function createStoreApiApp(options = {}) {
               (c) => c && c.webhookToken === channelToken,
             );
             if (!channel) {
-              sendJsonObj(res, 404, { ok: false, error: 'Unknown delivery channel webhook token.' });
+              sendJsonObj(res, 404, { ok: false, error: 'Unknown interface webhook token.' });
               return;
             }
             if (channel.status !== 'CONNECTED') {
               sendJsonObj(res, 409, {
                 ok: false,
-                error: `${channel.displayName} integration is currently paused.`,
+                error: `${channel.interfaceName || 'Interface'} integration is currently paused.`,
               });
               return;
             }
@@ -881,6 +911,116 @@ function createStoreApiApp(options = {}) {
           sendJsonObj(res, err?.statusCode || 400, {
             ok: false,
             error: err instanceof Error ? err.message : 'Invalid order webhook payload',
+          });
+        });
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/darkstore/push-sync' && req.method === 'POST') {
+      const session = requireAuth(req, res, 'retail');
+      if (!session) return;
+      void readJsonBodyWithLimit(req)
+        .then(async (body) => {
+          const targetBranchId = String(body?.branchId || session.branchId || '').trim();
+          const targetChannelId = body?.channelId ? String(body.channelId).trim() : null;
+          const eventName = String(body?.event || 'TWO_WAY_CATALOG_SYNC');
+          const orderObj = body?.order || null;
+          const current = getHotState(true);
+          const targets = (current?.darkStoreChannels || []).filter(
+            (c) =>
+              c &&
+              c.tenantId === session.tenantId &&
+              (!targetBranchId || c.branchId === targetBranchId) &&
+              (!targetChannelId || c.id === targetChannelId) &&
+              c.status === 'CONNECTED' &&
+              c.callbackUrl &&
+              /^https?:\/\//i.test(c.callbackUrl.trim()),
+          );
+
+          const deliveries = [];
+          for (const ch of targets) {
+            const catalogPayload = buildChannelCatalogPayloadNode(current, ch);
+            const outboundBody = {
+              event: eventName,
+              interfaceName: ch.interfaceName || 'Connected Interface',
+              storeCode: ch.storeCode,
+              sentAt: new Date().toISOString(),
+              catalog: catalogPayload?.items || [],
+              order: orderObj || undefined,
+            };
+            let deliveredOk = false;
+            let statusText = 'Unreachable';
+            try {
+              const signal =
+                typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                  ? AbortSignal.timeout(4500)
+                  : undefined;
+              const resp = await fetch(ch.callbackUrl.trim(), {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-NexBill-Webhook-Token': ch.webhookToken,
+                },
+                body: JSON.stringify(outboundBody),
+                signal,
+              });
+              deliveredOk = resp.ok;
+              statusText = `HTTP ${resp.status}`;
+            } catch (err) {
+              statusText = err instanceof Error ? err.message : 'Callback failed';
+            }
+            deliveries.push({ channelId: ch.id, ok: deliveredOk, statusText });
+          }
+
+          await enqueueWrite(async () => {
+            let working = getHotState(true);
+            const now = new Date().toISOString();
+            if (deliveries.length > 0 && Array.isArray(working?.darkStoreChannels)) {
+              const delMap = new Map(deliveries.map((d) => [d.channelId, d]));
+              working = {
+                ...working,
+                darkStoreChannels: working.darkStoreChannels.map((c) => {
+                  const resDel = delMap.get(c.id);
+                  if (!resDel) return c;
+                  const iface = c.interfaceName || 'Connected Interface';
+                  return {
+                    ...c,
+                    lastPushedAt: now,
+                    outboundSyncCount: (Number(c.outboundSyncCount) || 0) + (resDel.ok ? 1 : 0),
+                    lastSyncStatus: resDel.ok
+                      ? `Outbound ${eventName} (${resDel.statusText})`
+                      : `Callback ${resDel.statusText}`,
+                    syncLogs: appendChannelSyncLogNode(c, {
+                      direction: 'OUTBOUND',
+                      event: eventName,
+                      target: c.callbackUrl || iface,
+                      ok: resDel.ok,
+                      detail: resDel.ok
+                        ? `Pushed live catalog & status (${resDel.statusText})`
+                        : `Outbound push failed (${resDel.statusText})`,
+                      at: now,
+                    }),
+                  };
+                }),
+              };
+              working = await commitAuthoritativeWrite(working, 'retail', session.tenantId);
+              const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;
+              if (sbCfg) scheduleSupabasePush(sbCfg, working);
+            }
+            const outState = sanitizeStateForTenant(working, session.tenantId, session);
+            sendJsonObj(res, 200, {
+              ok: true,
+              attempted: deliveries.length,
+              succeeded: deliveries.filter((d) => d.ok).length,
+              deliveries,
+              state: outState,
+            });
+          });
+        })
+        .catch((err) => {
+          sendJsonObj(res, err?.statusCode || 400, {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Unable to push outbound sync',
           });
         });
       return;
@@ -958,7 +1098,7 @@ function createStoreApiApp(options = {}) {
         .catch((err) => {
           sendJsonObj(res, err?.statusCode || 400, {
             ok: false,
-            error: err instanceof Error ? err.message : 'Unable to fetch app orders',
+            error: err instanceof Error ? err.message : 'Unable to fetch interface orders',
           });
         });
       return;

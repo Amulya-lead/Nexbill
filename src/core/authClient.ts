@@ -477,3 +477,87 @@ export async function verifyManagerPinServerOrDesktop(
     error: res.json?.error ? String(res.json.error) : undefined,
   };
 }
+
+export async function pushDarkStoreTwoWaySync(payload: {
+  branchId: string;
+  channelId?: string;
+  event: string;
+  order?: unknown;
+}): Promise<{
+  ok: boolean;
+  attempted: number;
+  succeeded: number;
+  state?: NexBillState;
+  error?: string;
+}> {
+  const token = getAuthToken('retail');
+  if (!token) {
+    return { ok: false, attempted: 0, succeeded: 0, error: 'Authentication required.' };
+  }
+  const res = await fetchFirstReachable('/darkstore/push-sync', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.reached) {
+    return { ok: false, attempted: 0, succeeded: 0, error: 'Store API unavailable.' };
+  }
+  if (res.status === 200 && res.json?.ok) {
+    const nextState = res.json.state as NexBillState | undefined;
+    if (nextState) writeTenantOfflineCache(nextState);
+    return {
+      ok: true,
+      attempted: Number(res.json.attempted || 0),
+      succeeded: Number(res.json.succeeded || 0),
+      state: nextState,
+    };
+  }
+  return {
+    ok: false,
+    attempted: 0,
+    succeeded: 0,
+    error: String(res.json?.error || 'Outbound sync failed.'),
+  };
+}
+
+export async function fetchDarkStoreOrdersInbound(payload: {
+  branchId: string;
+}): Promise<{
+  ok: boolean;
+  addedCount: number;
+  state?: NexBillState;
+  error?: string;
+}> {
+  const token = getAuthToken('retail');
+  if (!token) {
+    return { ok: false, addedCount: 0, error: 'Authentication required.' };
+  }
+  const res = await fetchFirstReachable('/darkstore/fetch-orders', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.reached) {
+    return { ok: false, addedCount: 0, error: 'Store API unavailable.' };
+  }
+  if (res.status === 200 && res.json?.ok) {
+    const nextState = res.json.state as NexBillState | undefined;
+    if (nextState) writeTenantOfflineCache(nextState);
+    return {
+      ok: true,
+      addedCount: Number(res.json.fetchedNewCount ?? res.json.addedCount ?? 0),
+      state: nextState,
+    };
+  }
+  return {
+    ok: false,
+    addedCount: 0,
+    error: String(res.json?.error || 'Could not pull orders from external feeds.'),
+  };
+}

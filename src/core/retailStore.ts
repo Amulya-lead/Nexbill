@@ -9,9 +9,10 @@ import type {
   CartItem,
   DamagedStockReport,
   DarkStoreChannelConnection,
+  DarkStoreInterfaceKind,
   DarkStoreOrder,
   DarkStoreOrderItem,
-  DeliveryAppProvider,
+  DarkStoreSyncLogEntry,
   Employee,
   NexBillState,
   PaymentMethod,
@@ -2508,35 +2509,52 @@ export function updateProductImage(
   return changed ? { ...state, products } : state;
 }
 
-export const DELIVERY_APP_PROVIDER_META: Record<
-  DeliveryAppProvider,
+export const INTERFACE_KIND_META: Record<
+  DarkStoreInterfaceKind,
   { label: string; prefix: string; badgeClass: string; defaultZone: string }
 > = {
-  SWIGGY_INSTAMART: {
-    label: 'Swiggy Instamart',
-    prefix: 'SWG',
-    badgeClass: 'border-[#F2CDB3] bg-[#FFF4EC] text-[#C2440F]',
-    defaultZone: 'Swiggy Zone · 1.4 km',
-  },
-  BLINKIT: {
-    label: 'Blinkit',
-    prefix: 'BLK',
-    badgeClass: 'border-[#f3d1a0] bg-[#fef7e6] text-[#a16207]',
-    defaultZone: 'Blinkit Pod · 1.2 km',
-  },
-  ZEPTO: {
-    label: 'Zepto',
-    prefix: 'ZPT',
-    badgeClass: 'border-[#d6ccf5] bg-[#f4f1fd] text-[#5b21b6]',
-    defaultZone: 'Zepto Hub · 1.6 km',
-  },
-  CUSTOM_APP: {
-    label: 'Custom App / ONDC',
+  DELIVERY_APP: {
+    label: 'Delivery App',
     prefix: 'APP',
+    badgeClass: 'border-[#F2CDB3] bg-[#FFF4EC] text-[#C2440F]',
+    defaultZone: 'Partner Delivery Zone',
+  },
+  WEB_STOREFRONT: {
+    label: 'Web Storefront',
+    prefix: 'WEB',
+    badgeClass: 'border-[#d6ccf5] bg-[#f4f1fd] text-[#5b21b6]',
+    defaultZone: 'Online Web Order',
+  },
+  AGGREGATOR: {
+    label: 'Marketplace / Aggregator',
+    prefix: 'AGG',
+    badgeClass: 'border-[#f3d1a0] bg-[#fef7e6] text-[#a16207]',
+    defaultZone: 'Marketplace Hub',
+  },
+  CUSTOM_API: {
+    label: 'Custom REST Interface',
+    prefix: 'API',
     badgeClass: 'border-[#cfd7e6] bg-[#f1f4f9] text-[#0A1428]',
-    defaultZone: 'Direct Storefront · 2.0 km',
+    defaultZone: 'External API Channel',
   },
 };
+
+function appendChannelSyncLog(
+  logs: DarkStoreSyncLogEntry[] | undefined,
+  entry: Omit<DarkStoreSyncLogEntry, 'id'>,
+): DarkStoreSyncLogEntry[] {
+  const next: DarkStoreSyncLogEntry = {
+    id: `ds_log_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    ...entry,
+  };
+  return [next, ...(logs ?? [])].slice(0, 25);
+}
+
+function makeInterfacePrefix(name: string, kind: DarkStoreInterfaceKind): string {
+  const clean = name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  if (clean.length >= 3) return clean.slice(0, 3);
+  return INTERFACE_KIND_META[kind].prefix;
+}
 
 function normalizeMatchText(str?: string): string {
   return String(str || '')
@@ -2578,33 +2596,44 @@ export function matchProductForExternalOrder(
 export function connectDarkStoreChannel(
   state: NexBillState,
   input: {
-    provider: DeliveryAppProvider;
-    displayName?: string;
+    interfaceName: string;
+    interfaceKind?: DarkStoreInterfaceKind;
     storeCode?: string;
     feedUrl?: string;
+    callbackUrl?: string;
     autoSyncCatalog?: boolean;
+    autoPushOrderStatus?: boolean;
   },
 ): { ok: boolean; error?: string; channel?: DarkStoreChannelConnection; state: NexBillState } {
   const existing = state.darkStoreChannels ?? [];
-  const meta = DELIVERY_APP_PROVIDER_META[input.provider];
-  const displayName = input.displayName?.trim() || meta.label;
+  const interfaceKind: DarkStoreInterfaceKind = input.interfaceKind ?? 'CUSTOM_API';
+  const interfaceName = String(input.interfaceName || '').trim();
+  if (interfaceName.length < 2) {
+    return {
+      ok: false,
+      error: 'Enter the external interface name (for example: Your App, Website, or Partner ERP).',
+      state,
+    };
+  }
+
   const branch = state.branches.find((b) => b.id === state.activeBranchId);
+  const prefix = makeInterfacePrefix(interfaceName, interfaceKind);
   const storeCode =
     input.storeCode?.trim().toUpperCase() ||
-    `${meta.prefix}-${branch?.code || 'DC1'}-${String(existing.length + 1).padStart(2, '0')}`;
+    `${prefix}-${branch?.code || 'DC1'}-${String(existing.length + 1).padStart(2, '0')}`;
 
   if (
     existing.some(
       (c) =>
         c.tenantId === state.activeTenantId &&
         c.branchId === state.activeBranchId &&
-        c.provider === input.provider &&
-        c.storeCode === storeCode,
+        (c.storeCode === storeCode ||
+          c.interfaceName.trim().toLowerCase() === interfaceName.toLowerCase()),
     )
   ) {
     return {
       ok: false,
-      error: `${displayName} (${storeCode}) is already connected for this Dark Store.`,
+      error: `"${interfaceName}" (${storeCode}) is already connected for this Dark Store.`,
       state,
     };
   }
@@ -2613,25 +2642,51 @@ export function connectDarkStoreChannel(
   if (cleanFeedUrl && !/^https?:\/\//i.test(cleanFeedUrl)) {
     return {
       ok: false,
-      error: 'Order Fetch API URL must start with http:// or https:// (or leave blank for Webhook mode).',
+      error: 'Inbound Order Feed URL must start with http:// or https:// (or leave blank to receive via webhook).',
       state,
     };
   }
 
-  const webhookToken = `nb_ds_${input.provider.slice(0, 3).toLowerCase()}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const cleanCallbackUrl = input.callbackUrl?.trim() || undefined;
+  if (cleanCallbackUrl && !/^https?:\/\//i.test(cleanCallbackUrl)) {
+    return {
+      ok: false,
+      error: 'Outbound 2-Way Callback URL must start with http:// or https:// (or leave blank if pulling catalog via API).',
+      state,
+    };
+  }
+
+  const ts = nowIso();
+  const webhookToken = `nb_ds_${prefix.toLowerCase()}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const channel: DarkStoreChannelConnection = {
     id: `ds_ch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
     tenantId: state.activeTenantId,
     branchId: state.activeBranchId,
-    provider: input.provider,
-    displayName,
+    interfaceName,
+    interfaceKind,
     status: 'CONNECTED',
     storeCode,
     webhookToken,
     feedUrl: cleanFeedUrl,
+    callbackUrl: cleanCallbackUrl,
     autoSyncCatalog: input.autoSyncCatalog !== false,
+    autoPushOrderStatus: input.autoPushOrderStatus !== false,
     ordersFetchedCount: 0,
-    createdAt: nowIso(),
+    outboundSyncCount: 0,
+    lastSyncStatus: cleanCallbackUrl
+      ? '2-Way Active (Webhook + Outbound Callback)'
+      : cleanFeedUrl
+        ? '2-Way Active (Feed Pull + Live Catalog API)'
+        : '2-Way Ready (Inbound Webhook + Live Catalog API)',
+    syncLogs: appendChannelSyncLog([], {
+      direction: 'OUTBOUND',
+      event: 'CHANNEL_CONNECTED',
+      target: cleanCallbackUrl || storeCode,
+      ok: true,
+      detail: `Connected ${interfaceName} (${INTERFACE_KIND_META[interfaceKind].label}) with 2-way catalog & order sync`,
+      at: ts,
+    }),
+    createdAt: ts,
   };
 
   return {
@@ -2640,6 +2695,69 @@ export function connectDarkStoreChannel(
     state: {
       ...state,
       darkStoreChannels: [channel, ...existing],
+    },
+  };
+}
+
+export function updateDarkStoreChannelEndpoints(
+  state: NexBillState,
+  channelId: string,
+  input: {
+    interfaceName?: string;
+    storeCode?: string;
+    feedUrl?: string;
+    callbackUrl?: string;
+  },
+): { ok: boolean; error?: string; state: NexBillState } {
+  const existing = state.darkStoreChannels ?? [];
+  const target = existing.find(
+    (c) => c.id === channelId && c.tenantId === state.activeTenantId,
+  );
+  if (!target) {
+    return { ok: false, error: 'Connected interface not found.', state };
+  }
+
+  const nextName =
+    input.interfaceName !== undefined ? input.interfaceName.trim() : target.interfaceName;
+  if (nextName.length < 2) {
+    return { ok: false, error: 'Interface name must be at least 2 characters.', state };
+  }
+
+  const cleanFeedUrl =
+    input.feedUrl !== undefined ? input.feedUrl.trim() || undefined : target.feedUrl;
+  if (cleanFeedUrl && !/^https?:\/\//i.test(cleanFeedUrl)) {
+    return { ok: false, error: 'Inbound Order Feed URL must start with http:// or https://.', state };
+  }
+
+  const cleanCallbackUrl =
+    input.callbackUrl !== undefined ? input.callbackUrl.trim() || undefined : target.callbackUrl;
+  if (cleanCallbackUrl && !/^https?:\/\//i.test(cleanCallbackUrl)) {
+    return { ok: false, error: 'Outbound Callback URL must start with http:// or https://.', state };
+  }
+
+  const nextCode =
+    input.storeCode !== undefined && input.storeCode.trim()
+      ? input.storeCode.trim().toUpperCase()
+      : target.storeCode;
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      darkStoreChannels: existing.map((c) =>
+        c.id === channelId
+          ? {
+              ...c,
+              interfaceName: nextName,
+              storeCode: nextCode,
+              feedUrl: cleanFeedUrl,
+              callbackUrl: cleanCallbackUrl,
+              lastSyncStatus: cleanCallbackUrl
+                ? 'Endpoints Updated (2-Way Push Active)'
+                : 'Endpoints Updated (Catalog API + Inbound)',
+            }
+          : c,
+      ),
     },
   };
 }
@@ -2675,8 +2793,8 @@ export function ingestDarkStoreAppOrder(
   state: NexBillState,
   input: {
     channelId?: string;
-    sourceApp: DeliveryAppProvider;
-    sourceAppLabel?: string;
+    sourceAppName?: string;
+    interfaceKind?: DarkStoreInterfaceKind;
     externalOrderId?: string;
     zone?: string;
     paymentMethod?: PaymentMethod;
@@ -2701,10 +2819,19 @@ export function ingestDarkStoreAppOrder(
     (p) => p.branchId === state.activeBranchId,
   );
   const existingOrders = state.darkStoreOrders ?? [];
-  const meta = DELIVERY_APP_PROVIDER_META[input.sourceApp];
+  const linkedChannel = (state.darkStoreChannels ?? []).find(
+    (c) => c.id === input.channelId && c.tenantId === state.activeTenantId,
+  );
+  const kind: DarkStoreInterfaceKind =
+    linkedChannel?.interfaceKind ?? input.interfaceKind ?? 'CUSTOM_API';
+  const sourceAppName =
+    input.sourceAppName?.trim() ||
+    linkedChannel?.interfaceName ||
+    INTERFACE_KIND_META[kind].label;
+  const prefix = makeInterfacePrefix(sourceAppName, kind);
   const extId =
     input.externalOrderId?.trim() ||
-    `${meta.prefix}-${Math.floor(10000 + Math.random() * 89999)}`;
+    `${prefix}-${Math.floor(10000 + Math.random() * 89999)}`;
 
   const dup = existingOrders.find(
     (o) =>
@@ -2738,7 +2865,7 @@ export function ingestDarkStoreAppOrder(
         };
       }
       const fallbackPrice = Math.max(100, Math.round((raw.priceRupees || 50) * 100));
-      const label = raw.name?.trim() || raw.sku?.trim() || 'Unlinked Partner Item';
+      const label = raw.name?.trim() || raw.sku?.trim() || 'Unlinked External Item';
       return {
         productId: undefined,
         sku: raw.sku?.trim() || 'EXT-UNMAPPED',
@@ -2755,7 +2882,7 @@ export function ingestDarkStoreAppOrder(
     });
 
   if (items.length === 0) {
-    return { ok: false, error: 'Incoming app order must include at least 1 item.', state };
+    return { ok: false, error: 'Incoming order must include at least 1 item.', state };
   }
 
   const totalPaise = items.reduce((sum, i) => sum + i.unitPricePaise * i.qty, 0);
@@ -2768,11 +2895,10 @@ export function ingestDarkStoreAppOrder(
     tenantId: state.activeTenantId,
     branchId: state.activeBranchId,
     channelId: input.channelId,
-    sourceApp: input.sourceApp,
-    sourceAppLabel: input.sourceAppLabel?.trim() || meta.label,
+    sourceAppName,
     externalOrderId: extId,
     orderNumber,
-    zone: input.zone?.trim() || meta.defaultZone,
+    zone: input.zone?.trim() || INTERFACE_KIND_META[kind].defaultZone,
     paymentMethod: input.paymentMethod ?? 'UPI_RAZORPAY',
     stage: 'NEW',
     createdAt: ts,
@@ -2783,7 +2909,20 @@ export function ingestDarkStoreAppOrder(
 
   const nextChannels = (state.darkStoreChannels ?? []).map((c) =>
     c.id === input.channelId
-      ? { ...c, lastFetchedAt: ts, ordersFetchedCount: (c.ordersFetchedCount || 0) + 1 }
+      ? {
+          ...c,
+          lastFetchedAt: ts,
+          ordersFetchedCount: (c.ordersFetchedCount || 0) + 1,
+          lastSyncStatus: `Inbound order ${order.externalOrderId} synced`,
+          syncLogs: appendChannelSyncLog(c.syncLogs, {
+            direction: 'INBOUND',
+            event: 'ORDER_INGESTED',
+            target: sourceAppName,
+            ok: true,
+            detail: `Order #${order.externalOrderId} (${order.items.length} item(s))`,
+            at: ts,
+          }),
+        }
       : c,
   );
 

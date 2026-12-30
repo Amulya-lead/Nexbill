@@ -19,6 +19,7 @@ import {
   Truck,
   X,
 } from 'lucide-react';
+import { pushDarkStoreTwoWaySync } from '../core/authClient';
 import { formatINR } from '../core/money';
 import { isPlaceholderArtUrl, resolveProductImage } from '../core/productArt';
 import { printStockActivityPdfReport } from '../core/receiptPrinter';
@@ -40,11 +41,15 @@ import type { NexBillState, Product } from '../core/types';
 interface InventoryProcurementWorkspaceProps {
   state: NexBillState;
   onUpdateState: (next: NexBillState) => void;
+  onFlushState?: (next: NexBillState) => Promise<{ ok: boolean; error?: string }>;
+  onApplyServerState?: (next: NexBillState) => void;
 }
 
 export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspaceProps> = ({
   state,
   onUpdateState,
+  onFlushState,
+  onApplyServerState,
 }) => {
   const [subTab, setSubTab] = useState<'balances' | 'ledger' | 'procurement'>('balances');
   const [showAddProduct, setShowAddProduct] = useState(false);
@@ -140,6 +145,26 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
       c.status === 'CONNECTED',
   );
 
+  const syncDarkStoreStockOutbound = async (nextState: NexBillState, eventName: string) => {
+    if (!isDarkStore) {
+      onUpdateState(nextState);
+      return;
+    }
+    const hasCallback = connectedApps.some((c) => Boolean(c.callbackUrl));
+    if (hasCallback && onFlushState) {
+      await onFlushState(nextState);
+      const syncRes = await pushDarkStoreTwoWaySync({
+        branchId: state.activeBranchId,
+        event: eventName,
+      });
+      if (syncRes.ok && syncRes.state && onApplyServerState) {
+        onApplyServerState(syncRes.state);
+      }
+      return;
+    }
+    onUpdateState(nextState);
+  };
+
   const tenantSuppliers = state.suppliers.filter((s) => s.tenantId === state.activeTenantId);
   const branchPOs = state.purchaseOrders.filter(
     (p) => p.tenantId === state.activeTenantId && p.branchId === state.activeBranchId,
@@ -193,7 +218,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
       setNotice({ type: 'err', text: res.error ?? 'Could not add product.' });
       return;
     }
-    onUpdateState(res.state);
+    void syncDarkStoreStockOutbound(res.state, 'CATALOG_ITEM_ADDED');
     setNotice({
       type: 'ok',
       text: `Added "${res.product?.name}" to your shelf.`,
@@ -214,7 +239,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
       reason: 'MANUAL-ADJUST',
     });
     if (res.ok) {
-      onUpdateState(res.state);
+      void syncDarkStoreStockOutbound(res.state, 'STOCK_QUANTITY_ADJUSTED');
     } else if (res.error) {
       setNotice({ type: 'err', text: res.error });
     }
@@ -236,7 +261,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
       setNotice({ type: 'err', text: res.error ?? 'Could not restock item.' });
       return;
     }
-    onUpdateState(res.state);
+    void syncDarkStoreStockOutbound(res.state, 'STOCK_RESTOCKED');
     setNotice({
       type: 'ok',
       text: `Added +${qty} unit(s) to "${product.name}" (New stock: ${product.stockQty + qty}).`,
@@ -278,7 +303,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
       setNotice({ type: 'err', text: res.error ?? 'Could not update product.' });
       return;
     }
-    onUpdateState(res.state);
+    void syncDarkStoreStockOutbound(res.state, 'CATALOG_PRICE_OR_STOCK_EDITED');
     setEditingProductId(null);
     setNotice({
       type: 'ok',
@@ -295,7 +320,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
       setNotice({ type: 'err', text: res.error ?? 'Could not delete item.' });
       return;
     }
-    onUpdateState(res.state);
+    void syncDarkStoreStockOutbound(res.state, 'CATALOG_ITEM_DELETED');
     setNotice({
       type: 'ok',
       text: `Deleted "${productName}". This deletion has been permanently recorded in the Malpractices & Deletions audit log.`,
@@ -345,7 +370,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
   const handleReceivePO = (poId: string) => {
     const res = receivePurchaseOrder(state, poId);
     if (res.ok) {
-      onUpdateState(res.state);
+      void syncDarkStoreStockOutbound(res.state, 'PO_RECEIVED_RESTOCK');
       setNotice({ type: 'ok', text: 'Stock received and added to store shelf.' });
     }
   };
@@ -398,7 +423,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
           </h2>
           <p className="text-xs text-[#47526B] mt-0.5">
             {isDarkStore
-              ? 'All items here stay interlinked by SKU and barcode with connected apps (Swiggy Instamart, Blinkit, Zepto) — stock updates reflect automatically.'
+              ? 'All items here stay interlinked by SKU and barcode with every connected external interface in 2-way real time — stock updates sync automatically.'
               : 'Add items with auto-fetched real product visuals, scan barcodes, and update shelf quantities.'}
           </p>
         </div>
@@ -771,7 +796,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                                           key={app.id}
                                           className="rounded bg-[#FFF4EC] border border-[#F2CDB3] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#C2440F]"
                                         >
-                                          Linked · {app.displayName}
+                                          Linked · {app.interfaceName}
                                         </span>
                                       ))
                                     )}

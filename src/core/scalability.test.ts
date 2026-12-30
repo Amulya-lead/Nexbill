@@ -5,7 +5,7 @@ import os from 'os';
 import path from 'path';
 import { Readable } from 'stream';
 import { describe, expect, it } from 'vitest';
-import { adminIssueCredentials, adminProvisionStore } from './retailStore';
+import { addProduct, adminIssueCredentials, adminProvisionStore, connectDarkStoreChannel, switchTenant } from './retailStore';
 import { createEmptyNexBillState } from './seedData';
 
 const req = createRequire(import.meta.url);
@@ -373,4 +373,155 @@ describe('NexBill Cloud Resilience, Crash Recovery & High-Concurrency Scalabilit
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }, 30000);
+
+  it('supports 2-way external interface catalog pull, inbound order webhook, and outbound callback push', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexbill-twoway-test-'));
+    const storePath = path.join(tmpDir, 'nexbill-store.json');
+
+    let seed = createEmptyNexBillState();
+    const s1 = adminProvisionStore(seed, {
+      businessName: 'OpenSync Dark Store',
+      legalName: 'OpenSync Fulfillment Pvt Ltd',
+      gstin: '29OPEN1234K1Z5',
+      city: 'Bengaluru',
+      plan: 'ENTERPRISE_PRO',
+      operatingMode: 'DARK_STORE',
+      managerApprovalPin: '9999',
+      branchName: 'HSR Pod',
+      branchCode: 'HSR1',
+      branchAddress: '27th Main',
+      activeCounters: 2,
+    });
+    seed = switchTenant(s1.state, s1.tenant!.id);
+    const prod = addProduct(seed, {
+      name: 'Organic Cow Ghee 500ml',
+      barcode: '890444555666',
+      category: 'Fresh & Dairy',
+      sellingPricePaise: 42000,
+      stockQty: 18,
+    });
+    seed = prod.state;
+    const ch = connectDarkStoreChannel(seed, {
+      interfaceName: 'CityGrocer Custom App',
+      interfaceKind: 'CUSTOM_API',
+      storeCode: 'CG-HSR-01',
+      callbackUrl: 'https://citygrocer.test/nexbill-callback',
+    });
+    seed = ch.state;
+    const emp = adminIssueCredentials(seed, {
+      tenantId: s1.tenant!.id,
+      branchId: s1.branch!.id,
+      name: 'DarkStore Ops',
+      role: 'OWNER',
+      email: 'ops@opensync.test',
+      password: 'Password123',
+      shiftPin: '1234',
+      maxDiscountPct: 25,
+      openingFloatPaise: 0,
+    });
+    seed = emp.state;
+    persistence.writeStoreScopedAtomic(storePath, seed, 'admin');
+
+    const { server } = createStoreApiApp({
+      storeFilePath: storePath,
+      enableCloudSync: false,
+    });
+
+    const originalFetch = globalThis.fetch;
+    const callbackDeliveries: Array<{ url: string; token: string | null; body: Record<string, unknown> }> = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      const hdrs = (init?.headers || {}) as Record<string, string>;
+      callbackDeliveries.push({
+        url: urlStr,
+        token: hdrs['X-NexBill-Webhook-Token'] || hdrs['x-nexbill-webhook-token'] || null,
+        body: JSON.parse(String(init?.body || '{}')) as Record<string, unknown>,
+      });
+      return new Response(JSON.stringify({ received: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const loginRes = await dispatchLocalRequest(server, {
+        method: 'POST',
+        url: '/api/auth/login',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'PORTAL',
+          email: 'ops@opensync.test',
+          password: 'Password123',
+        }),
+      });
+      expect(loginRes.status).toBe(200);
+      const token = loginRes.json<{ token: string }>().token;
+      const webhookToken = ch.channel!.webhookToken;
+
+      // 1. Outbound Live Catalog Pull (External Interface GETs NexBill Warehouse Stock)
+      const catRes = await dispatchLocalRequest(server, {
+        method: 'GET',
+        url: `/api/darkstore/catalog/${webhookToken}`,
+      });
+      expect(catRes.status).toBe(200);
+      const catJson = catRes.json<{
+        ok: boolean;
+        interfaceName: string;
+        items: Array<{ barcode: string; stockQty: number; inStock: boolean; sellingPricePaise: number }>;
+      }>();
+      expect(catJson.ok).toBe(true);
+      expect(catJson.interfaceName).toBe('CityGrocer Custom App');
+      expect(catJson.items).toHaveLength(1);
+      expect(catJson.items[0]?.barcode).toBe('890444555666');
+      expect(catJson.items[0]?.stockQty).toBe(18);
+      expect(catJson.items[0]?.inStock).toBe(true);
+
+      // 2. Inbound Order Webhook (External Interface POSTs Order into NexBill)
+      const hookRes = await dispatchLocalRequest(server, {
+        method: 'POST',
+        url: `/api/darkstore/webhook/${webhookToken}`,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          externalOrderId: 'CG-8821',
+          items: [{ barcode: '890444555666', qty: 2 }],
+        }),
+      });
+      expect(hookRes.status).toBe(200);
+      const hookJson = hookRes.json<{
+        ok: boolean;
+        order: { sourceAppName: string; externalOrderId: string; items: Array<{ linkStatus: string }> };
+      }>();
+      expect(hookJson.ok).toBe(true);
+      expect(hookJson.order.sourceAppName).toBe('CityGrocer Custom App');
+      expect(hookJson.order.items[0]?.linkStatus).toBe('LINKED');
+
+      // 3. Outbound 2-Way Callback Push (NexBill POSTs catalog & status to External Interface callbackUrl)
+      const pushRes = await dispatchLocalRequest(server, {
+        method: 'POST',
+        url: '/api/darkstore/push-sync',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          branchId: s1.branch!.id,
+          event: 'TWO_WAY_CATALOG_SYNC',
+        }),
+      });
+      expect(pushRes.status).toBe(200);
+      const pushJson = pushRes.json<{ ok: boolean; attempted: number; succeeded: number }>();
+      expect(pushJson.ok).toBe(true);
+      expect(pushJson.attempted).toBe(1);
+      expect(pushJson.succeeded).toBe(1);
+      expect(callbackDeliveries).toHaveLength(1);
+      expect(callbackDeliveries[0]?.url).toBe('https://citygrocer.test/nexbill-callback');
+      expect(callbackDeliveries[0]?.token).toBe(webhookToken);
+      expect(callbackDeliveries[0]?.body.event).toBe('TWO_WAY_CATALOG_SYNC');
+      expect(Array.isArray(callbackDeliveries[0]?.body.catalog)).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+      server.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

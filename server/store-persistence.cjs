@@ -1023,6 +1023,53 @@ function registerDesktopBackupIpc({
   });
 }
 
+function appendChannelSyncLogNode(channel, entry) {
+  const existingLogs = Array.isArray(channel?.syncLogs) ? channel.syncLogs : [];
+  const nextEntry = {
+    id: `slog_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    direction: entry.direction === 'OUTBOUND' ? 'OUTBOUND' : 'INBOUND',
+    event: String(entry.event || 'SYNC'),
+    target: String(entry.target || channel?.interfaceName || channel?.displayName || 'External Interface'),
+    ok: entry.ok !== false,
+    detail: String(entry.detail || ''),
+    at: entry.at || new Date().toISOString(),
+  };
+  return [nextEntry, ...existingLogs].slice(0, 15);
+}
+
+function buildChannelCatalogPayloadNode(diskState, channel) {
+  if (!diskState || !channel) return null;
+  const branch = (diskState.branches || []).find((b) => b.id === channel.branchId);
+  const branchProducts = (diskState.products || []).filter(
+    (p) => p && p.tenantId === channel.tenantId && p.branchId === channel.branchId,
+  );
+  const interfaceName = channel.interfaceName || channel.displayName || 'External Interface';
+  return {
+    ok: true,
+    interfaceName,
+    storeCode: channel.storeCode,
+    tenantId: channel.tenantId,
+    branchId: channel.branchId,
+    branchName: branch?.name || 'Warehouse',
+    updatedAt: new Date().toISOString(),
+    itemsCount: branchProducts.length,
+    items: branchProducts.map((p) => ({
+      productId: p.id,
+      sku: p.sku,
+      barcode: p.barcode,
+      name: p.name,
+      category: p.category,
+      unit: p.unit,
+      gstRatePct: p.gstRatePct,
+      mrpRupees: Number((Number(p.mrpPaise || p.sellingPricePaise || 0) / 100).toFixed(2)),
+      priceRupees: Number((Number(p.sellingPricePaise || 0) / 100).toFixed(2)),
+      stockQty: Number(p.stockQty || 0),
+      inStock: Number(p.stockQty || 0) > 0,
+      imageUrl: p.imageUrl || null,
+    })),
+  };
+}
+
 function ingestExternalDarkStoreOrderNode(diskState, channel, payload) {
   if (!diskState || !channel || !payload) {
     return { ok: false, error: 'Channel and payload are required.' };
@@ -1031,10 +1078,11 @@ function ingestExternalDarkStoreOrderNode(diskState, channel, payload) {
     (p) => p && p.tenantId === channel.tenantId && p.branchId === channel.branchId,
   );
   const existingOrders = Array.isArray(diskState.darkStoreOrders) ? diskState.darkStoreOrders : [];
+  const interfaceLabel = channel.interfaceName || channel.displayName || 'Connected Interface';
   const rawExtId = String(payload.externalOrderId || payload.orderId || '').trim();
   const externalOrderId =
     rawExtId ||
-    `${channel.provider.slice(0, 3)}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+    `EXT-${Date.now().toString(36).toUpperCase().slice(-6)}`;
 
   const existingDup = existingOrders.find(
     (o) =>
@@ -1135,8 +1183,7 @@ function ingestExternalDarkStoreOrderNode(diskState, channel, payload) {
     tenantId: channel.tenantId,
     branchId: channel.branchId,
     channelId: channel.id,
-    sourceApp: channel.provider,
-    sourceAppLabel: channel.displayName,
+    sourceAppName: interfaceLabel,
     externalOrderId,
     orderNumber,
     zone: String(payload.zone || payload.deliveryZone || 'Hyperlocal Sector · 1.5 km').trim(),
@@ -1154,6 +1201,15 @@ function ingestExternalDarkStoreOrderNode(diskState, channel, payload) {
           ...c,
           lastFetchedAt: now,
           ordersFetchedCount: (Number(c.ordersFetchedCount) || 0) + 1,
+          lastSyncStatus: `Inbound ${externalOrderId} (${items.length} items)`,
+          syncLogs: appendChannelSyncLogNode(c, {
+            direction: 'INBOUND',
+            event: 'ORDER_INGESTED',
+            target: interfaceLabel,
+            ok: true,
+            detail: `Order ${externalOrderId} (${items.filter((i) => i.linkStatus === 'LINKED').length}/${items.length} linked)`,
+            at: now,
+          }),
         }
       : c,
   );
@@ -1181,6 +1237,8 @@ module.exports = {
   clearWalFileAsync,
   replayWalRecords,
   writeStoreScopedAtomic,
+  appendChannelSyncLogNode,
+  buildChannelCatalogPayloadNode,
   ingestExternalDarkStoreOrderNode,
   ensureDailyBackup,
   createManualBackupSnapshot,

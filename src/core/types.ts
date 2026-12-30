@@ -395,23 +395,39 @@ export interface DarkStoreOrderItem {
   linkStatus: 'LINKED' | 'NEEDS_MAPPING';
 }
 
-export type DeliveryAppProvider = 'SWIGGY_INSTAMART' | 'BLINKIT' | 'ZEPTO' | 'CUSTOM_APP';
+export type DarkStoreInterfaceKind = 'DELIVERY_APP' | 'WEB_STOREFRONT' | 'AGGREGATOR' | 'CUSTOM_API';
 
 export type DarkStoreOrderStage = 'NEW' | 'PICKING' | 'PACKED' | 'DISPATCHED' | 'DELIVERED';
+
+export interface DarkStoreSyncLogEntry {
+  id: string;
+  direction: 'INBOUND' | 'OUTBOUND';
+  event: string;
+  target: string;
+  ok: boolean;
+  detail: string;
+  at: string;
+}
 
 export interface DarkStoreChannelConnection {
   id: string;
   tenantId: string;
   branchId: string;
-  provider: DeliveryAppProvider;
-  displayName: string;
+  interfaceName: string;
+  interfaceKind: DarkStoreInterfaceKind;
   status: 'CONNECTED' | 'PAUSED';
   storeCode: string;
   webhookToken: string;
   feedUrl?: string;
+  callbackUrl?: string;
   autoSyncCatalog: boolean;
+  autoPushOrderStatus: boolean;
   lastFetchedAt?: string;
+  lastPushedAt?: string;
+  lastSyncStatus?: string;
   ordersFetchedCount: number;
+  outboundSyncCount: number;
+  syncLogs?: DarkStoreSyncLogEntry[];
   createdAt: string;
 }
 
@@ -420,8 +436,7 @@ export interface DarkStoreOrder {
   tenantId: string;
   branchId: string;
   channelId?: string;
-  sourceApp: DeliveryAppProvider;
-  sourceAppLabel: string;
+  sourceAppName: string;
   externalOrderId: string;
   orderNumber: string;
   zone: string;
