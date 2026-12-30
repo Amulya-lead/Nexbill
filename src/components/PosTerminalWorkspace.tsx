@@ -68,6 +68,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
 }) => {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const manualInputRef = useRef<HTMLInputElement>(null);
+  const manualBoxRef = useRef<HTMLDivElement>(null);
   const wedgeBufferRef = useRef<string>('');
   const wedgeLastTimeRef = useRef<number>(0);
 
@@ -279,17 +280,29 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [entryMode, isBillOpen, processScannedCode]);
 
+  useEffect(() => {
+    if (!manualFocused) return;
+    const handleOutsideMouseDown = (e: MouseEvent) => {
+      if (manualBoxRef.current && !manualBoxRef.current.contains(e.target as Node)) {
+        setManualFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    return () => document.removeEventListener('mousedown', handleOutsideMouseDown);
+  }, [manualFocused]);
+
   const manualMatches = useMemo(() => {
     const q = manualQuery.trim().toLowerCase();
-    if (!q) return branchProducts.slice(0, 8);
+    if (!q) return branchProducts.slice(0, 15);
     return branchProducts
       .filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
           p.barcode.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q) ||
           p.category.toLowerCase().includes(q),
       )
-      .slice(0, 8);
+      .slice(0, 15);
   }, [branchProducts, manualQuery]);
 
   const totals = useMemo(() => computeAuthoritativeCartTotals(cart), [cart]);
@@ -573,11 +586,13 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
   return (
     <div className="space-y-5">
       {/* 2-Option Billing Command Bar: Barcode Scan OR Manual Entry + Dedicated Customer Bill */}
-      <div className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF4E8] p-4 sm:p-5 border border-[#E7DDD1] border-l-4 border-l-[#C2440F] shadow-[0_18px_40px_-24px_rgba(10,20,40,0.16)] space-y-3.5 animate-kpi-rise">
+      <div className="relative z-30 nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF4E8] p-4 sm:p-5 border border-[#E7DDD1] border-l-4 border-l-[#C2440F] shadow-[0_18px_40px_-24px_rgba(10,20,40,0.16)] space-y-3.5 animate-kpi-rise">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-20 -top-24 h-52 w-52 rounded-full bg-[#C2440F]/[0.08] blur-3xl animate-ambient-drift"
-        />
+          className="nex-sheen-card pointer-events-none absolute inset-0 overflow-hidden rounded-2xl"
+        >
+          <div className="absolute -right-20 -top-24 h-52 w-52 rounded-full bg-[#C2440F]/[0.08] blur-3xl animate-ambient-drift" />
+        </div>
         <div className="relative flex flex-wrap items-center justify-between gap-2.5">
           {/* Two Clear Order-Billing Options */}
           <div
@@ -609,6 +624,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
               aria-selected={entryMode === 'MANUAL'}
               onClick={() => {
                 setEntryMode('MANUAL');
+                setManualFocused(true);
                 setTimeout(() => manualInputRef.current?.focus(), 20);
               }}
               className={`nex-press inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-all duration-200 cursor-pointer ${
@@ -666,7 +682,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
             onSubmit={handleManualSubmit}
             className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 animate-card-enter"
           >
-            <div className="relative flex-1">
+            <div ref={manualBoxRef} className="relative flex-1">
               <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#F2CDB3] bg-[#FFF4EC] text-[#C2440F]">
                 <Keyboard className="h-4 w-4" />
               </span>
@@ -675,7 +691,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
                 type="text"
                 value={manualQuery}
                 onFocus={() => setManualFocused(true)}
-                onBlur={() => setTimeout(() => setManualFocused(false), 160)}
+                onClick={() => setManualFocused(true)}
                 onChange={(e) => {
                   setManualQuery(e.target.value);
                   setManualFocused(true);
@@ -685,16 +701,14 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
               />
 
               {manualFocused && (
-                <div className="absolute left-0 right-0 top-full z-30 mt-1.5 max-h-72 overflow-y-auto rounded-xl border border-[#EBE3D8] bg-white p-1.5 shadow-xl animate-card-enter">
+                <div className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-72 overflow-y-auto rounded-xl border border-[#E6DAD0] bg-white p-1.5 shadow-2xl animate-card-enter">
                   {manualMatches.length > 0 ? (
                     manualMatches.map((sug) => (
                       <button
                         key={sug.id}
                         type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          handleSelectManualProduct(sug);
-                        }}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => handleSelectManualProduct(sug)}
                         className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-xs hover:bg-[#FFF4EC] transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
