@@ -169,9 +169,21 @@ function createRetailMainWindow() {
   });
 
   if (!devUrl && fs.existsSync(distHtml)) {
+    let reloadTimer = null;
     fs.watchFile(distHtml, { interval: 1000 }, (curr, prev) => {
-      if (curr.mtimeMs !== prev.mtimeMs && mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.reloadIgnoringCache();
+      if (
+        curr.mtimeMs !== prev.mtimeMs &&
+        curr.mtimeMs > 0 &&
+        fs.existsSync(distHtml) &&
+        mainWindow &&
+        !mainWindow.isDestroyed()
+      ) {
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => {
+          if (fs.existsSync(distHtml) && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.reloadIgnoringCache();
+          }
+        }, 350);
       }
     });
   }

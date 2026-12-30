@@ -185,9 +185,21 @@ function createStandaloneAdminWindow() {
   });
 
   if (!devUrl && fs.existsSync(distHtml)) {
+    let reloadTimer = null;
     fs.watchFile(distHtml, { interval: 1000 }, (curr, prev) => {
-      if (curr.mtimeMs !== prev.mtimeMs && adminWindow && !adminWindow.isDestroyed()) {
-        adminWindow.webContents.reloadIgnoringCache();
+      if (
+        curr.mtimeMs !== prev.mtimeMs &&
+        curr.mtimeMs > 0 &&
+        fs.existsSync(distHtml) &&
+        adminWindow &&
+        !adminWindow.isDestroyed()
+      ) {
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => {
+          if (fs.existsSync(distHtml) && adminWindow && !adminWindow.isDestroyed()) {
+            adminWindow.webContents.reloadIgnoringCache();
+          }
+        }, 350);
       }
     });
   }

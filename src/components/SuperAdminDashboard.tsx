@@ -221,6 +221,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         onApplyAuthenticatedState?.(res.state);
       }
       setAdminAuthenticated(true);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to reach Admin authentication service.');
     } finally {
       setIsAdminSigningIn(false);
     }

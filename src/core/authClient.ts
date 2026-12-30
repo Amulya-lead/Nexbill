@@ -170,6 +170,8 @@ async function fetchFirstReachable(
   pathSuffix: string,
   init: RequestInit,
 ): Promise<{ reached: boolean; status: number; json: Record<string, unknown> | null }> {
+  let lastBad: { reached: boolean; status: number; json: Record<string, unknown> | null } | null =
+    null;
   for (const base of getApiBaseCandidates()) {
     try {
       const res = await fetch(`${base}${pathSuffix}`, {
@@ -182,12 +184,17 @@ async function fetchFirstReachable(
       } catch {
         json = null;
       }
+      // If a Vite proxy / static host returned 5xx or non-API 404 HTML, try direct 4310 fallback
+      if (res.status >= 500 || (res.status === 404 && json === null)) {
+        lastBad = { reached: true, status: res.status, json };
+        continue;
+      }
       return { reached: true, status: res.status, json };
     } catch {
       // try next base URL
     }
   }
-  return { reached: false, status: 0, json: null };
+  return lastBad ?? { reached: false, status: 0, json: null };
 }
 
 export async function fetchAuthDirectory(
@@ -227,12 +234,16 @@ export async function loginRetailServerOrDesktop(payload: {
   state?: NexBillState;
 }> {
   if (hasHardenedDesktopBridge() && window.nexbillDesktop?.authLogin) {
-    const res = await window.nexbillDesktop.authLogin(payload);
-    if (res.ok && res.token && res.state) {
-      setAuthToken('retail', res.token);
-      writeTenantOfflineCache(res.state);
+    try {
+      const res = await window.nexbillDesktop.authLogin(payload);
+      if (res.ok && res.token && res.state) {
+        setAuthToken('retail', res.token);
+        writeTenantOfflineCache(res.state);
+      }
+      return res;
+    } catch {
+      // Fall through cleanly to HTTP API if desktop IPC fails
     }
-    return res;
   }
 
   const res = await fetchFirstReachable('/auth/login', {
@@ -278,11 +289,15 @@ export async function loginAdminServerOrDesktop(payload: {
   state?: NexBillState;
 }> {
   if (hasHardenedDesktopBridge() && window.nexbillDesktop?.authAdminLogin) {
-    const res = await window.nexbillDesktop.authAdminLogin(payload);
-    if (res.ok && res.token) {
-      setAuthToken('admin', res.token);
+    try {
+      const res = await window.nexbillDesktop.authAdminLogin(payload);
+      if (res.ok && res.token) {
+        setAuthToken('admin', res.token);
+      }
+      return res;
+    } catch {
+      // Fall through cleanly to HTTP API if desktop IPC fails
     }
-    return res;
   }
 
   const res = await fetchFirstReachable('/auth/admin/login', {
@@ -330,13 +345,17 @@ export async function verifySessionServerOrDesktop(scope: AuthScope): Promise<{
   }
 
   if (hasHardenedDesktopBridge() && window.nexbillDesktop?.authVerifySession) {
-    const res = await window.nexbillDesktop.authVerifySession(token, scope);
-    if (res.ok && res.state) {
-      if (scope === 'retail') writeTenantOfflineCache(res.state);
-      return { ok: true, session: res.session, state: res.state };
+    try {
+      const res = await window.nexbillDesktop.authVerifySession(token, scope);
+      if (res.ok && res.state) {
+        if (scope === 'retail') writeTenantOfflineCache(res.state);
+        return { ok: true, session: res.session, state: res.state };
+      }
+      clearAuthToken(scope);
+      return { ok: false, unauthorized: true, error: res.error };
+    } catch {
+      // Fall through cleanly to HTTP API verification
     }
-    clearAuthToken(scope);
-    return { ok: false, unauthorized: true, error: res.error };
   }
 
   const res = await fetchFirstReachable(`/auth/session?scope=${scope}`, {

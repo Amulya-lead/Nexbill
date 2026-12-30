@@ -160,6 +160,8 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
       setPassword('');
       setShiftPin('');
       onEnterWorkspace(loginMode === 'POS' ? 'pos' : 'overview', res.state);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reach sign-in service.');
     } finally {
       setIsSigningIn(false);
     }

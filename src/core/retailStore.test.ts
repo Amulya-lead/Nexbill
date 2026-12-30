@@ -1061,5 +1061,41 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     );
     expect(locked.ok).toBe(false);
     expect(locked.status).toBe(429);
+
+    // 9. Legacy v1 PBKDF2-2048 hashes + Cashier POS PIN + Admin flow -> Store Staff Portal login
+    const adminLogin = authSession.authenticateAdminRequest(
+      loginRes.upgradedState,
+      { email: '  SUPERADMIN@NEXBILL.APP ', password: 'NexAdmin@2026' },
+      '127.0.0.1',
+      secretKey,
+    );
+    expect(adminLogin.ok).toBe(true);
+    expect(adminLogin.token.startsWith('nb_tok.')).toBe(true);
+    expect(adminLogin.sanitizedState.tenants).toHaveLength(2);
+
+    const posPinLogin = authSession.authenticateRetailRequest(
+      loginRes.upgradedState,
+      {
+        mode: 'POS',
+        branchId: storeB.branch!.id,
+        counterId: 'CTR-02',
+        shiftPin: '8888',
+      },
+      '127.0.0.1',
+      secretKey,
+    );
+    expect(posPinLogin.ok).toBe(true);
+    expect(posPinLogin.session.tenantId).toBe(storeB.tenant!.id);
+    expect(posPinLogin.session.counterId).toBe('CTR-02');
+
+    // Also test authenticating by staff name instead of email
+    const nameLogin = authSession.authenticateRetailRequest(
+      loginRes.upgradedState,
+      { mode: 'PORTAL', email: 'Beta Owner', password: 'BetaPassword#1' },
+      '127.0.0.1',
+      secretKey,
+    );
+    expect(nameLogin.ok).toBe(true);
+    expect(nameLogin.session.tenantId).toBe(storeB.tenant!.id);
   });
 });
