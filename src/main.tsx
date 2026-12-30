@@ -18,9 +18,15 @@ if (
   'serviceWorker' in navigator &&
   window.location.protocol.startsWith('http')
 ) {
-  const isLocalHost =
-    window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  if (isLocalHost) {
+  const host = window.location.hostname || '';
+  const isLocalOrLanHost =
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.local') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('10.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+  if (isLocalOrLanHost) {
     navigator.serviceWorker
       .getRegistrations()
       .then((regs) => Promise.all(regs.map((r) => r.unregister())))
@@ -33,7 +39,7 @@ if (
     }
   } else {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
     });
   }
 }

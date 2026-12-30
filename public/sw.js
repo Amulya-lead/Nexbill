@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nexbill-retail-os-v9';
+const CACHE_NAME = 'nexbill-retail-os-v11';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -30,13 +30,24 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1') return;
+  const host = self.location.hostname || '';
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host.endsWith('.local') ||
+    host.startsWith('192.168.') ||
+    host.startsWith('10.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  ) {
+    return;
+  }
   if (event.request.method !== 'GET') return;
   const reqUrl = new URL(event.request.url);
   if (reqUrl.origin !== self.location.origin) return;
 
+  const isNavigate = event.request.mode === 'navigate';
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, isNavigate ? { cache: 'no-store' } : undefined)
       .then((res) => {
         if (res && res.status === 200) {
           const clone = res.clone();

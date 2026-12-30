@@ -63,8 +63,8 @@ function createRetailMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 1080,
-    minHeight: 700,
+    minWidth: 360,
+    minHeight: 600,
     title: 'NexBill Retail OS',
     backgroundColor: '#FCFAF7',
     icon: fs.existsSync(iconPng) ? iconPng : undefined,
@@ -213,7 +213,14 @@ function createRetailMainWindow() {
   if (devUrl) {
     mainWindow.loadURL(devUrl);
   } else {
-    mainWindow.loadFile(distHtml);
+    void mainWindow.webContents.session
+      .clearCache()
+      .catch(() => {})
+      .finally(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.loadFile(distHtml);
+        }
+      });
   }
 }
 

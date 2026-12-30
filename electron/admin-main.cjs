@@ -85,8 +85,8 @@ function createStandaloneAdminWindow() {
   adminWindow = new BrowserWindow({
     width: 1320,
     height: 860,
-    minWidth: 980,
-    minHeight: 680,
+    minWidth: 360,
+    minHeight: 600,
     title: 'NexBill Admin Portal',
     backgroundColor: '#FCFAF7',
     icon: fs.existsSync(iconPng) ? iconPng : undefined,
@@ -223,7 +223,14 @@ function createStandaloneAdminWindow() {
   if (devUrl) {
     adminWindow.loadURL(devUrl);
   } else {
-    adminWindow.loadFile(distHtml);
+    void adminWindow.webContents.session
+      .clearCache()
+      .catch(() => {})
+      .finally(() => {
+        if (adminWindow && !adminWindow.isDestroyed()) {
+          adminWindow.loadFile(distHtml);
+        }
+      });
   }
 }
 
