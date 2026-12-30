@@ -14,8 +14,11 @@ import {
   commitCheckout,
   computePlatformRevenueAnalytics,
   computeStoreCollectionsAnalytics,
+  connectDarkStoreChannel,
   decideRefundApplication,
   deleteProduct,
+  ingestDarkStoreAppOrder,
+  linkDarkStoreOrderItemToProduct,
   migrateStateSecrets,
   processReturnReversal,
   reconcilePendingPayment,
@@ -1179,5 +1182,90 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     );
     expect(storeOwnerLogin.ok).toBe(true);
     expect(storeOwnerLogin.session.employeeId).toBe(sharedEmailEmp.employee!.id);
+  });
+
+  it('connects Dark Store delivery apps (Swiggy/Blinkit), fetches orders idempotently via webhook, and interlinks Warehouse Stock', async () => {
+    const { createRequire } = await import('module');
+    const req = createRequire(import.meta.url);
+    const persistence = req('../../server/store-persistence.cjs');
+
+    let dsState = createEmptyNexBillState();
+    const s = adminProvisionStore(dsState, {
+      businessName: 'FlashPod Dark Store',
+      legalName: 'FlashPod Retail Pvt Ltd',
+      gstin: '29FLASH1234K1Z5',
+      city: 'Bengaluru',
+      plan: 'ENTERPRISE_PRO',
+      operatingMode: 'DARK_STORE',
+      managerApprovalPin: '9999',
+      branchName: 'Koramangala Pod',
+      branchCode: 'KRM1',
+      branchAddress: '80ft Road',
+      activeCounters: 2,
+    });
+    expect(s.ok).toBe(true);
+    dsState = s.state;
+
+    const prodRes = addProduct(dsState, {
+      name: 'Fresh Tender Coconut 1pc',
+      barcode: '890900112233',
+      category: 'Fresh & Dairy',
+      sellingPricePaise: 6500,
+      stockQty: 30,
+    });
+    expect(prodRes.ok).toBe(true);
+    dsState = prodRes.state;
+    const coconut = resolveProductByScan(dsState, '890900112233')!;
+
+    // 1. Connect Swiggy Instamart channel
+    const chRes = connectDarkStoreChannel(dsState, {
+      provider: 'SWIGGY_INSTAMART',
+      storeCode: 'SWG-KRM-01',
+    });
+    expect(chRes.ok).toBe(true);
+    expect(chRes.channel?.webhookToken).toBeTruthy();
+    dsState = chRes.state;
+
+    // 2. External partner webhook ingests order: 1 item matched by barcode + 1 unmapped external item
+    const hookRes = persistence.ingestExternalDarkStoreOrderNode(dsState, chRes.channel, {
+      externalOrderId: 'SWG-99401',
+      deliveryZone: 'Koramangala Block 4',
+      items: [
+        { barcode: '890900112233', name: 'Tender Coconut', qty: 3 },
+        { sku: 'EXT-UNKNOWN-7', name: 'Fresh Mango Pack', qty: 1, priceRupees: 120 },
+      ],
+    });
+    expect(hookRes.ok).toBe(true);
+    expect(hookRes.duplicate).toBe(false);
+    expect(hookRes.order?.items[0]?.linkStatus).toBe('LINKED');
+    expect(hookRes.order?.items[0]?.productId).toBe(coconut.id);
+    expect(hookRes.order?.items[1]?.linkStatus).toBe('NEEDS_MAPPING');
+    dsState = hookRes.state;
+
+    // 3. Replaying same externalOrderId does not duplicate the order
+    const dupRes = persistence.ingestExternalDarkStoreOrderNode(dsState, chRes.channel, {
+      externalOrderId: 'SWG-99401',
+      items: [{ barcode: '890900112233', qty: 3 }],
+    });
+    expect(dupRes.ok).toBe(true);
+    expect(dupRes.duplicate).toBe(true);
+    expect(dsState.darkStoreOrders).toHaveLength(1);
+
+    // 4. Link unmapped item directly to Warehouse Stock product
+    const linked = linkDarkStoreOrderItemToProduct(dsState, hookRes.order.id, 1, coconut.id);
+    expect(linked.ok).toBe(true);
+    dsState = linked.state;
+    expect(dsState.darkStoreOrders?.[0]?.items[1]?.linkStatus).toBe('LINKED');
+
+    // 5. Frontend ingest also creates sequential catalog-linked orders cleanly
+    const secondOrd = ingestDarkStoreAppOrder(dsState, {
+      channelId: chRes.channel!.id,
+      sourceApp: 'BLINKIT',
+      externalOrderId: 'BLK-55210',
+      rawItems: [{ sku: coconut.sku, qty: 2 }],
+    });
+    expect(secondOrd.ok).toBe(true);
+    expect(secondOrd.order?.orderNumber).toBe('DS-1002');
+    expect(secondOrd.order?.items[0]?.productId).toBe(coconut.id);
   });
 });

@@ -177,6 +177,8 @@ function sanitizeStateForScope(stateObj, scope = 'retail', tenantId = null, sess
       riskAlerts: [],
       auditEvents: [],
       syncOutbox: [],
+      darkStoreChannels: [],
+      darkStoreOrders: [],
     };
   }
 
@@ -239,6 +241,8 @@ function sanitizeStateForTenant(stateObj, tenantId, sessionMeta = null) {
     riskAlerts: tenantFilter(stateObj.riskAlerts),
     auditEvents: tenantFilter(stateObj.auditEvents),
     syncOutbox: tenantFilter(stateObj.syncOutbox),
+    darkStoreChannels: tenantFilter(stateObj.darkStoreChannels),
+    darkStoreOrders: tenantFilter(stateObj.darkStoreOrders),
     sequenceCounters: scopedSeq,
   };
 }
@@ -715,6 +719,16 @@ function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = 
       incomingState.syncOutbox,
       targetTenantId,
     ),
+    darkStoreChannels: mergeTenantPartition(
+      diskState.darkStoreChannels,
+      incomingState.darkStoreChannels,
+      targetTenantId,
+    ),
+    darkStoreOrders: mergeTenantPartition(
+      diskState.darkStoreOrders,
+      incomingState.darkStoreOrders,
+      targetTenantId,
+    ),
     invoices: mergedInvoices,
     returns: mergedReturns,
     refundApplications: mergedRefundApps,
@@ -1009,6 +1023,153 @@ function registerDesktopBackupIpc({
   });
 }
 
+function ingestExternalDarkStoreOrderNode(diskState, channel, payload) {
+  if (!diskState || !channel || !payload) {
+    return { ok: false, error: 'Channel and payload are required.' };
+  }
+  const branchProducts = (diskState.products || []).filter(
+    (p) => p && p.tenantId === channel.tenantId && p.branchId === channel.branchId,
+  );
+  const existingOrders = Array.isArray(diskState.darkStoreOrders) ? diskState.darkStoreOrders : [];
+  const rawExtId = String(payload.externalOrderId || payload.orderId || '').trim();
+  const externalOrderId =
+    rawExtId ||
+    `${channel.provider.slice(0, 3)}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+
+  const existingDup = existingOrders.find(
+    (o) =>
+      o &&
+      o.tenantId === channel.tenantId &&
+      o.branchId === channel.branchId &&
+      o.externalOrderId === externalOrderId,
+  );
+  if (existingDup) {
+    return { ok: true, duplicate: true, order: existingDup, state: diskState };
+  }
+
+  const rawItems = Array.isArray(payload.items) ? payload.items : [];
+  if (rawItems.length === 0) {
+    return { ok: false, error: 'Partner order payload contains no items.' };
+  }
+
+  const normalizeName = (str) =>
+    String(str || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+
+  const items = rawItems
+    .map((raw) => {
+      const qty = Math.max(1, Math.trunc(Number(raw?.qty || raw?.quantity || 1)));
+      const barcode = String(raw?.barcode || '').trim();
+      const sku = String(raw?.sku || '').trim();
+      const norm = normalizeName(raw?.name || raw?.title || '');
+
+      const matchedProd =
+        (raw?.productId && branchProducts.find((p) => p.id === raw.productId)) ||
+        (barcode && branchProducts.find((p) => String(p.barcode || '').trim() === barcode)) ||
+        (sku &&
+          branchProducts.find(
+            (p) => String(p.sku || '').trim().toLowerCase() === sku.toLowerCase(),
+          )) ||
+        (norm &&
+          (branchProducts.find((p) => normalizeName(p.name) === norm) ||
+            (norm.length >= 4 &&
+              branchProducts.find(
+                (p) =>
+                  normalizeName(p.name).includes(norm) || norm.includes(normalizeName(p.name)),
+              )))) ||
+        null;
+
+      if (matchedProd) {
+        const incomingTitle = String(raw?.name || raw?.title || '').trim();
+        return {
+          productId: matchedProd.id,
+          sku: matchedProd.sku,
+          barcode: matchedProd.barcode,
+          name: matchedProd.name,
+          externalName: incomingTitle && incomingTitle !== matchedProd.name ? incomingTitle : undefined,
+          gstRatePct: matchedProd.gstRatePct || 5,
+          unitPricePaise: matchedProd.sellingPricePaise,
+          priceVersion: matchedProd.priceVersion || 1,
+          qty,
+          picked: false,
+          linkStatus: 'LINKED',
+        };
+      }
+
+      const fallbackPrice = Math.max(
+        100,
+        Math.round(Number(raw?.priceRupees ?? raw?.price ?? 50) * 100) || 5000,
+      );
+      const fallbackName = String(raw?.name || raw?.title || sku || 'External Catalog Item').trim();
+      return {
+        productId: undefined,
+        sku: sku || 'EXT-UNMAPPED',
+        barcode,
+        name: fallbackName,
+        externalName: fallbackName,
+        gstRatePct: 5,
+        unitPricePaise: fallbackPrice,
+        priceVersion: 1,
+        qty,
+        picked: false,
+        linkStatus: 'NEEDS_MAPPING',
+      };
+    })
+    .filter((i) => i.qty > 0);
+
+  const totalPaise = items.reduce((sum, i) => sum + i.unitPricePaise * i.qty, 0);
+  const tenantOrderCount = existingOrders.filter((o) => o.tenantId === channel.tenantId).length;
+  const orderNumber = `DS-${1001 + tenantOrderCount}`;
+  const rawMethod = String(payload.paymentMethod || payload.payment || 'UPI_RAZORPAY').toUpperCase();
+  const paymentMethod =
+    rawMethod === 'CASH' || rawMethod === 'COD'
+      ? 'CASH'
+      : rawMethod === 'CARD' || rawMethod === 'CARD_RAZORPAY'
+        ? 'CARD_RAZORPAY'
+        : 'UPI_RAZORPAY';
+
+  const now = new Date().toISOString();
+  const order = {
+    id: `ds_ord_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    tenantId: channel.tenantId,
+    branchId: channel.branchId,
+    channelId: channel.id,
+    sourceApp: channel.provider,
+    sourceAppLabel: channel.displayName,
+    externalOrderId,
+    orderNumber,
+    zone: String(payload.zone || payload.deliveryZone || 'Hyperlocal Sector · 1.5 km').trim(),
+    paymentMethod,
+    stage: 'NEW',
+    createdAt: now,
+    items,
+    totalPaise,
+    deliveryPartner: payload.deliveryPartner ? String(payload.deliveryPartner).trim() : undefined,
+  };
+
+  const nextChannels = (diskState.darkStoreChannels || []).map((c) =>
+    c.id === channel.id
+      ? {
+          ...c,
+          lastFetchedAt: now,
+          ordersFetchedCount: (Number(c.ordersFetchedCount) || 0) + 1,
+        }
+      : c,
+  );
+
+  return {
+    ok: true,
+    duplicate: false,
+    order,
+    state: {
+      ...diskState,
+      darkStoreChannels: nextChannels,
+      darkStoreOrders: [order, ...existingOrders],
+    },
+  };
+}
+
 module.exports = {
   getSharedStoreFilePath,
   getWalFilePath,
@@ -1020,6 +1181,7 @@ module.exports = {
   clearWalFileAsync,
   replayWalRecords,
   writeStoreScopedAtomic,
+  ingestExternalDarkStoreOrderNode,
   ensureDailyBackup,
   createManualBackupSnapshot,
   listBackupCatalog,

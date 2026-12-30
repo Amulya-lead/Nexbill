@@ -381,6 +381,60 @@ export interface PlatformAdminAccount {
   createdAt: string;
 }
 
+export interface DarkStoreOrderItem {
+  productId?: string;
+  sku: string;
+  barcode: string;
+  name: string;
+  externalName?: string;
+  gstRatePct: 0 | 5 | 12 | 18;
+  unitPricePaise: number;
+  priceVersion: number;
+  qty: number;
+  picked: boolean;
+  linkStatus: 'LINKED' | 'NEEDS_MAPPING';
+}
+
+export type DeliveryAppProvider = 'SWIGGY_INSTAMART' | 'BLINKIT' | 'ZEPTO' | 'CUSTOM_APP';
+
+export type DarkStoreOrderStage = 'NEW' | 'PICKING' | 'PACKED' | 'DISPATCHED' | 'DELIVERED';
+
+export interface DarkStoreChannelConnection {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  provider: DeliveryAppProvider;
+  displayName: string;
+  status: 'CONNECTED' | 'PAUSED';
+  storeCode: string;
+  webhookToken: string;
+  feedUrl?: string;
+  autoSyncCatalog: boolean;
+  lastFetchedAt?: string;
+  ordersFetchedCount: number;
+  createdAt: string;
+}
+
+export interface DarkStoreOrder {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  channelId?: string;
+  sourceApp: DeliveryAppProvider;
+  sourceAppLabel: string;
+  externalOrderId: string;
+  orderNumber: string;
+  zone: string;
+  paymentMethod: PaymentMethod;
+  stage: DarkStoreOrderStage;
+  createdAt: string;
+  items: DarkStoreOrderItem[];
+  totalPaise: number;
+  deliveryPartner?: string;
+  bagCode?: string;
+  invoice?: SaleInvoice;
+}
+
 export interface NexBillState {
   platformAdmin: PlatformAdminAccount | null;
   activeTenantId: string;
@@ -405,6 +459,8 @@ export interface NexBillState {
   syncInboxProcessedIds: string[];
   auditEvents: AuditEvent[];
   damagedReports?: DamagedStockReport[];
+  darkStoreChannels?: DarkStoreChannelConnection[];
+  darkStoreOrders?: DarkStoreOrder[];
   sequenceCounters: Record<string, number>;
   processedIdempotencyKeys: Record<string, string>;
 }

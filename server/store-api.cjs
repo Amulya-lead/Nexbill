@@ -8,6 +8,7 @@ const {
   mergeScopedState,
   writeJsonAtomicAsync,
   writeStoreScopedAtomic,
+  ingestExternalDarkStoreOrderNode,
   appendWalRecordAsync,
   clearWalFileAsync,
   ensureDailyBackup,
@@ -826,6 +827,140 @@ function createStoreApiApp(options = {}) {
         'Content-Disposition': `attachment; filename="${cleanName}"`,
       });
       res.end(raw);
+      return;
+    }
+
+    if (reqUrl.pathname.startsWith('/api/darkstore/webhook/') && req.method === 'POST') {
+      const channelToken = decodeURIComponent(
+        reqUrl.pathname.slice('/api/darkstore/webhook/'.length).split('/')[0] || '',
+      ).trim();
+      if (!channelToken) {
+        sendJsonObj(res, 400, { ok: false, error: 'Missing partner webhook token.' });
+        return;
+      }
+      void readJsonBodyWithLimit(req)
+        .then((body) =>
+          enqueueWrite(async () => {
+            const diskState = getHotState(true);
+            const channel = (diskState?.darkStoreChannels || []).find(
+              (c) => c && c.webhookToken === channelToken,
+            );
+            if (!channel) {
+              sendJsonObj(res, 404, { ok: false, error: 'Unknown delivery channel webhook token.' });
+              return;
+            }
+            if (channel.status !== 'CONNECTED') {
+              sendJsonObj(res, 409, {
+                ok: false,
+                error: `${channel.displayName} integration is currently paused.`,
+              });
+              return;
+            }
+            const ingested = ingestExternalDarkStoreOrderNode(diskState, channel, body);
+            if (!ingested.ok) {
+              sendJsonObj(res, 400, { ok: false, error: ingested.error });
+              return;
+            }
+            if (!ingested.duplicate) {
+              const saved = await commitAuthoritativeWrite(
+                ingested.state,
+                'retail',
+                channel.tenantId,
+              );
+              const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;
+              if (sbCfg) scheduleSupabasePush(sbCfg, saved);
+            }
+            sendJsonObj(res, 200, {
+              ok: true,
+              duplicate: Boolean(ingested.duplicate),
+              order: ingested.order,
+            });
+          }),
+        )
+        .catch((err) => {
+          sendJsonObj(res, err?.statusCode || 400, {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Invalid order webhook payload',
+          });
+        });
+      return;
+    }
+
+    if (reqUrl.pathname === '/api/darkstore/fetch-orders' && req.method === 'POST') {
+      const session = requireAuth(req, res, 'retail');
+      if (!session) return;
+      void readJsonBodyWithLimit(req)
+        .then(async (body) => {
+          const targetBranchId = String(body?.branchId || session.branchId || '').trim();
+          const current = getHotState(true);
+          const connected = (current?.darkStoreChannels || []).filter(
+            (c) =>
+              c &&
+              c.tenantId === session.tenantId &&
+              (!targetBranchId || c.branchId === targetBranchId) &&
+              c.status === 'CONNECTED' &&
+              c.feedUrl &&
+              /^https?:\/\//i.test(c.feedUrl.trim()),
+          );
+
+          const fetchedResults = [];
+          for (const ch of connected) {
+            try {
+              const signal =
+                typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                  ? AbortSignal.timeout(5000)
+                  : undefined;
+              const feedRes = await fetch(ch.feedUrl.trim(), { signal });
+              if (!feedRes.ok) continue;
+              const rawJson = await feedRes.json();
+              const orderList = Array.isArray(rawJson)
+                ? rawJson
+                : Array.isArray(rawJson?.orders)
+                  ? rawJson.orders
+                  : rawJson?.items
+                    ? [rawJson]
+                    : [];
+              for (const ordPayload of orderList) {
+                fetchedResults.push({ channelId: ch.id, ordPayload });
+              }
+            } catch {
+              // skip unreachable external feed cleanly
+            }
+          }
+
+          await enqueueWrite(async () => {
+            let working = getHotState(true);
+            let newCount = 0;
+            for (const entry of fetchedResults) {
+              const liveChannel = (working?.darkStoreChannels || []).find(
+                (c) => c && c.id === entry.channelId,
+              );
+              if (!liveChannel) continue;
+              const ing = ingestExternalDarkStoreOrderNode(working, liveChannel, entry.ordPayload);
+              if (ing.ok && !ing.duplicate) {
+                working = ing.state;
+                newCount += 1;
+              }
+            }
+            if (newCount > 0) {
+              working = await commitAuthoritativeWrite(working, 'retail', session.tenantId);
+              const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;
+              if (sbCfg) scheduleSupabasePush(sbCfg, working);
+            }
+            const outState = sanitizeStateForTenant(working, session.tenantId, session);
+            sendJsonObj(res, 200, {
+              ok: true,
+              fetchedNewCount: newCount,
+              state: outState,
+            });
+          });
+        })
+        .catch((err) => {
+          sendJsonObj(res, err?.statusCode || 400, {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Unable to fetch app orders',
+          });
+        });
       return;
     }
 

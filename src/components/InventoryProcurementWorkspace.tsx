@@ -132,6 +132,13 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
   const todayKey = toLocalDateKey(new Date());
   const tenant = state.tenants.find((t) => t.id === state.activeTenantId);
   const branch = state.branches.find((b) => b.id === state.activeBranchId);
+  const isDarkStore = tenant?.operatingMode === 'DARK_STORE';
+  const connectedApps = (state.darkStoreChannels ?? []).filter(
+    (c) =>
+      c.tenantId === state.activeTenantId &&
+      c.branchId === state.activeBranchId &&
+      c.status === 'CONNECTED',
+  );
 
   const tenantSuppliers = state.suppliers.filter((s) => s.tenantId === state.activeTenantId);
   const branchPOs = state.purchaseOrders.filter(
@@ -373,14 +380,26 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
           <div className="inline-flex items-center gap-2 rounded-full border border-[#F2CDB3] bg-white/90 px-3 py-0.5 shadow-2xs">
             <span className="h-1.5 w-1.5 rounded-full bg-[#157f5c] animate-pulse" />
             <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
-              Catalog &amp; Branch Shelf
+              {isDarkStore
+                ? `Warehouse Bins · ${connectedApps.length} App(s) Synced`
+                : 'Catalog & Branch Shelf'}
             </p>
           </div>
           <h2 className="mt-1.5 font-serif-editorial text-2xl sm:text-[28px] font-normal tracking-tight text-[#0A1428]">
-            Products &amp; <span className="italic text-[#C2440F]">Stock</span>
+            {isDarkStore ? (
+              <>
+                Warehouse Stock &amp; <span className="italic text-[#C2440F]">App Catalog Link</span>
+              </>
+            ) : (
+              <>
+                Products &amp; <span className="italic text-[#C2440F]">Stock</span>
+              </>
+            )}
           </h2>
           <p className="text-xs text-[#47526B] mt-0.5">
-            Add items with auto-fetched real product visuals, scan barcodes, and update shelf quantities.
+            {isDarkStore
+              ? 'All items here stay interlinked by SKU and barcode with connected apps (Swiggy Instamart, Blinkit, Zepto) — stock updates reflect automatically.'
+              : 'Add items with auto-fetched real product visuals, scan barcodes, and update shelf quantities.'}
           </p>
         </div>
 
@@ -740,6 +759,24 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                               <div className="min-w-0">
                                 <div className="font-bold text-[#071226] truncate">{p.name}</div>
                                 <div className="text-[11px] text-[#647188] whitespace-nowrap">{p.category}</div>
+                                {isDarkStore && connectedApps.length > 0 && (
+                                  <div className="mt-1 flex flex-wrap gap-1">
+                                    {p.stockQty <= 0 ? (
+                                      <span className="rounded bg-[#fef2f2] border border-[#f5c2c2] px-1.5 py-0.5 text-[9.5px] font-bold text-[#b91c1c]">
+                                        Auto-Paused on {connectedApps.length} App(s)
+                                      </span>
+                                    ) : (
+                                      connectedApps.slice(0, 3).map((app) => (
+                                        <span
+                                          key={app.id}
+                                          className="rounded bg-[#FFF4EC] border border-[#F2CDB3] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#C2440F]"
+                                        >
+                                          Linked · {app.displayName}
+                                        </span>
+                                      ))
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </td>

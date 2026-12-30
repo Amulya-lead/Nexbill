@@ -304,6 +304,8 @@ export function createEmptyNexBillState(): NexBillState {
     syncInboxProcessedIds: [],
     auditEvents: [],
     damagedReports: [],
+    darkStoreChannels: [],
+    darkStoreOrders: [],
     sequenceCounters: {},
     processedIdempotencyKeys: {},
   };

@@ -8,6 +8,10 @@ import type {
   Branch,
   CartItem,
   DamagedStockReport,
+  DarkStoreChannelConnection,
+  DarkStoreOrder,
+  DarkStoreOrderItem,
+  DeliveryAppProvider,
   Employee,
   NexBillState,
   PaymentMethod,
@@ -2502,4 +2506,338 @@ export function updateProductImage(
     return { ...p, imageUrl };
   });
   return changed ? { ...state, products } : state;
+}
+
+export const DELIVERY_APP_PROVIDER_META: Record<
+  DeliveryAppProvider,
+  { label: string; prefix: string; badgeClass: string; defaultZone: string }
+> = {
+  SWIGGY_INSTAMART: {
+    label: 'Swiggy Instamart',
+    prefix: 'SWG',
+    badgeClass: 'border-[#F2CDB3] bg-[#FFF4EC] text-[#C2440F]',
+    defaultZone: 'Swiggy Zone · 1.4 km',
+  },
+  BLINKIT: {
+    label: 'Blinkit',
+    prefix: 'BLK',
+    badgeClass: 'border-[#f3d1a0] bg-[#fef7e6] text-[#a16207]',
+    defaultZone: 'Blinkit Pod · 1.2 km',
+  },
+  ZEPTO: {
+    label: 'Zepto',
+    prefix: 'ZPT',
+    badgeClass: 'border-[#d6ccf5] bg-[#f4f1fd] text-[#5b21b6]',
+    defaultZone: 'Zepto Hub · 1.6 km',
+  },
+  CUSTOM_APP: {
+    label: 'Custom App / ONDC',
+    prefix: 'APP',
+    badgeClass: 'border-[#cfd7e6] bg-[#f1f4f9] text-[#0A1428]',
+    defaultZone: 'Direct Storefront · 2.0 km',
+  },
+};
+
+function normalizeMatchText(str?: string): string {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+export function matchProductForExternalOrder(
+  branchProducts: Product[],
+  raw: { productId?: string; barcode?: string; sku?: string; name?: string },
+): Product | undefined {
+  if (raw.productId) {
+    const byId = branchProducts.find((p) => p.id === raw.productId);
+    if (byId) return byId;
+  }
+  const barcode = String(raw.barcode || '').trim();
+  if (barcode) {
+    const byBarcode = branchProducts.find((p) => p.barcode.trim() === barcode);
+    if (byBarcode) return byBarcode;
+  }
+  const sku = String(raw.sku || '').trim().toLowerCase();
+  if (sku) {
+    const bySku = branchProducts.find((p) => p.sku.trim().toLowerCase() === sku);
+    if (bySku) return bySku;
+  }
+  const norm = normalizeMatchText(raw.name);
+  if (!norm) return undefined;
+  return (
+    branchProducts.find((p) => normalizeMatchText(p.name) === norm) ??
+    (norm.length >= 4
+      ? branchProducts.find((p) => {
+          const pn = normalizeMatchText(p.name);
+          return pn.includes(norm) || norm.includes(pn);
+        })
+      : undefined)
+  );
+}
+
+export function connectDarkStoreChannel(
+  state: NexBillState,
+  input: {
+    provider: DeliveryAppProvider;
+    displayName?: string;
+    storeCode?: string;
+    feedUrl?: string;
+    autoSyncCatalog?: boolean;
+  },
+): { ok: boolean; error?: string; channel?: DarkStoreChannelConnection; state: NexBillState } {
+  const existing = state.darkStoreChannels ?? [];
+  const meta = DELIVERY_APP_PROVIDER_META[input.provider];
+  const displayName = input.displayName?.trim() || meta.label;
+  const branch = state.branches.find((b) => b.id === state.activeBranchId);
+  const storeCode =
+    input.storeCode?.trim().toUpperCase() ||
+    `${meta.prefix}-${branch?.code || 'DC1'}-${String(existing.length + 1).padStart(2, '0')}`;
+
+  if (
+    existing.some(
+      (c) =>
+        c.tenantId === state.activeTenantId &&
+        c.branchId === state.activeBranchId &&
+        c.provider === input.provider &&
+        c.storeCode === storeCode,
+    )
+  ) {
+    return {
+      ok: false,
+      error: `${displayName} (${storeCode}) is already connected for this Dark Store.`,
+      state,
+    };
+  }
+
+  const cleanFeedUrl = input.feedUrl?.trim() || undefined;
+  if (cleanFeedUrl && !/^https?:\/\//i.test(cleanFeedUrl)) {
+    return {
+      ok: false,
+      error: 'Order Fetch API URL must start with http:// or https:// (or leave blank for Webhook mode).',
+      state,
+    };
+  }
+
+  const webhookToken = `nb_ds_${input.provider.slice(0, 3).toLowerCase()}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const channel: DarkStoreChannelConnection = {
+    id: `ds_ch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    tenantId: state.activeTenantId,
+    branchId: state.activeBranchId,
+    provider: input.provider,
+    displayName,
+    status: 'CONNECTED',
+    storeCode,
+    webhookToken,
+    feedUrl: cleanFeedUrl,
+    autoSyncCatalog: input.autoSyncCatalog !== false,
+    ordersFetchedCount: 0,
+    createdAt: nowIso(),
+  };
+
+  return {
+    ok: true,
+    channel,
+    state: {
+      ...state,
+      darkStoreChannels: [channel, ...existing],
+    },
+  };
+}
+
+export function toggleDarkStoreChannelStatus(
+  state: NexBillState,
+  channelId: string,
+): NexBillState {
+  const existing = state.darkStoreChannels ?? [];
+  return {
+    ...state,
+    darkStoreChannels: existing.map((c) =>
+      c.id === channelId && c.tenantId === state.activeTenantId
+        ? { ...c, status: c.status === 'CONNECTED' ? 'PAUSED' : 'CONNECTED' }
+        : c,
+    ),
+  };
+}
+
+export function removeDarkStoreChannel(
+  state: NexBillState,
+  channelId: string,
+): NexBillState {
+  return {
+    ...state,
+    darkStoreChannels: (state.darkStoreChannels ?? []).filter(
+      (c) => !(c.id === channelId && c.tenantId === state.activeTenantId),
+    ),
+  };
+}
+
+export function ingestDarkStoreAppOrder(
+  state: NexBillState,
+  input: {
+    channelId?: string;
+    sourceApp: DeliveryAppProvider;
+    sourceAppLabel?: string;
+    externalOrderId?: string;
+    zone?: string;
+    paymentMethod?: PaymentMethod;
+    deliveryPartner?: string;
+    rawItems: Array<{
+      productId?: string;
+      barcode?: string;
+      sku?: string;
+      name?: string;
+      qty: number;
+      priceRupees?: number;
+    }>;
+  },
+): {
+  ok: boolean;
+  duplicate?: boolean;
+  error?: string;
+  order?: DarkStoreOrder;
+  state: NexBillState;
+} {
+  const branchProducts = getTenantScopedProducts(state).filter(
+    (p) => p.branchId === state.activeBranchId,
+  );
+  const existingOrders = state.darkStoreOrders ?? [];
+  const meta = DELIVERY_APP_PROVIDER_META[input.sourceApp];
+  const extId =
+    input.externalOrderId?.trim() ||
+    `${meta.prefix}-${Math.floor(10000 + Math.random() * 89999)}`;
+
+  const dup = existingOrders.find(
+    (o) =>
+      o.tenantId === state.activeTenantId &&
+      o.branchId === state.activeBranchId &&
+      o.externalOrderId === extId,
+  );
+  if (dup) {
+    return { ok: true, duplicate: true, order: dup, state };
+  }
+
+  const items: DarkStoreOrderItem[] = input.rawItems
+    .filter((r) => Math.trunc(r.qty || 0) > 0)
+    .map((raw) => {
+      const qty = Math.max(1, Math.trunc(raw.qty || 1));
+      const matched = matchProductForExternalOrder(branchProducts, raw);
+      if (matched) {
+        return {
+          productId: matched.id,
+          sku: matched.sku,
+          barcode: matched.barcode,
+          name: matched.name,
+          externalName:
+            raw.name && raw.name.trim() !== matched.name ? raw.name.trim() : undefined,
+          gstRatePct: matched.gstRatePct,
+          unitPricePaise: matched.sellingPricePaise,
+          priceVersion: matched.priceVersion,
+          qty,
+          picked: false,
+          linkStatus: 'LINKED',
+        };
+      }
+      const fallbackPrice = Math.max(100, Math.round((raw.priceRupees || 50) * 100));
+      const label = raw.name?.trim() || raw.sku?.trim() || 'Unlinked Partner Item';
+      return {
+        productId: undefined,
+        sku: raw.sku?.trim() || 'EXT-UNMAPPED',
+        barcode: raw.barcode?.trim() || '',
+        name: label,
+        externalName: label,
+        gstRatePct: 5,
+        unitPricePaise: fallbackPrice,
+        priceVersion: 1,
+        qty,
+        picked: false,
+        linkStatus: 'NEEDS_MAPPING',
+      };
+    });
+
+  if (items.length === 0) {
+    return { ok: false, error: 'Incoming app order must include at least 1 item.', state };
+  }
+
+  const totalPaise = items.reduce((sum, i) => sum + i.unitPricePaise * i.qty, 0);
+  const tenantCount = existingOrders.filter((o) => o.tenantId === state.activeTenantId).length;
+  const orderNumber = `DS-${1001 + tenantCount}`;
+  const ts = nowIso();
+
+  const order: DarkStoreOrder = {
+    id: `ds_ord_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    tenantId: state.activeTenantId,
+    branchId: state.activeBranchId,
+    channelId: input.channelId,
+    sourceApp: input.sourceApp,
+    sourceAppLabel: input.sourceAppLabel?.trim() || meta.label,
+    externalOrderId: extId,
+    orderNumber,
+    zone: input.zone?.trim() || meta.defaultZone,
+    paymentMethod: input.paymentMethod ?? 'UPI_RAZORPAY',
+    stage: 'NEW',
+    createdAt: ts,
+    items,
+    totalPaise,
+    deliveryPartner: input.deliveryPartner?.trim() || undefined,
+  };
+
+  const nextChannels = (state.darkStoreChannels ?? []).map((c) =>
+    c.id === input.channelId
+      ? { ...c, lastFetchedAt: ts, ordersFetchedCount: (c.ordersFetchedCount || 0) + 1 }
+      : c,
+  );
+
+  return {
+    ok: true,
+    duplicate: false,
+    order,
+    state: {
+      ...state,
+      darkStoreChannels: nextChannels,
+      darkStoreOrders: [order, ...existingOrders],
+    },
+  };
+}
+
+export function linkDarkStoreOrderItemToProduct(
+  state: NexBillState,
+  orderId: string,
+  itemIndex: number,
+  productId: string,
+): { ok: boolean; error?: string; state: NexBillState } {
+  const product = getTenantScopedProducts(state).find(
+    (p) => p.id === productId && p.branchId === state.activeBranchId,
+  );
+  if (!product) {
+    return { ok: false, error: 'Selected warehouse catalog product not found.', state };
+  }
+
+  let updatedOrder = false;
+  const nextOrders = (state.darkStoreOrders ?? []).map((ord) => {
+    if (ord.id !== orderId || ord.tenantId !== state.activeTenantId) return ord;
+    const nextItems = ord.items.map((it, idx) =>
+      idx === itemIndex
+        ? {
+            ...it,
+            productId: product.id,
+            sku: product.sku,
+            barcode: product.barcode,
+            name: product.name,
+            externalName: it.externalName || (it.name !== product.name ? it.name : undefined),
+            gstRatePct: product.gstRatePct,
+            unitPricePaise: product.sellingPricePaise,
+            priceVersion: product.priceVersion,
+            linkStatus: 'LINKED' as const,
+          }
+        : it,
+    );
+    const totalPaise = nextItems.reduce((s, i) => s + i.unitPricePaise * i.qty, 0);
+    updatedOrder = true;
+    return { ...ord, items: nextItems, totalPaise };
+  });
+
+  if (!updatedOrder) {
+    return { ok: false, error: 'Order not found.', state };
+  }
+  return { ok: true, state: { ...state, darkStoreOrders: nextOrders } };
 }

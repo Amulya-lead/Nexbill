@@ -66,17 +66,24 @@ export const PaymentsRiskWorkspace: React.FC<PaymentsRiskWorkspaceProps> = ({
         />
         <div className="relative">
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#C2440F]">
-            Customer Invoices &amp; Printing
+            {tenant?.operatingMode === 'DARK_STORE'
+              ? 'Fulfilled App Orders & Packing Slips'
+              : 'Customer Invoices & Printing'}
           </p>
           <h2 className="mt-0.5 font-serif-editorial text-xl font-normal text-[#0A1428]">
-            Sales &amp; Stored Bills
+            {tenant?.operatingMode === 'DARK_STORE'
+              ? 'Dispatch Archive & Manifests'
+              : 'Sales & Stored Bills'}
           </h2>
           <p className="mt-0.5 text-xs text-[#47526B]">
-            Every billed order is saved permanently and ready to preview or print anytime.
+            {tenant?.operatingMode === 'DARK_STORE'
+              ? 'Every packed and handed-over external app dispatch is archived permanently for partner audit & slip printing.'
+              : 'Every billed order is saved permanently and ready to preview or print anytime.'}
           </p>
         </div>
         <span className="rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3.5 py-1.5 font-mono-num text-xs font-semibold text-[#C2440F]">
-          {tenantInvoices.length} Bill(s) Stored
+          {tenantInvoices.length}{' '}
+          {tenant?.operatingMode === 'DARK_STORE' ? 'Dispatch(es) Archived' : 'Bill(s) Stored'}
         </span>
       </section>
 
@@ -99,7 +106,9 @@ export const PaymentsRiskWorkspace: React.FC<PaymentsRiskWorkspaceProps> = ({
           <div className="flex items-center gap-2">
             <Receipt className="h-4 w-4 text-[#C2440F]" />
             <h3 className="font-serif-editorial text-lg font-normal text-[#0A1428]">
-              Stored Customer Bills ({filteredBills.length})
+              {tenant?.operatingMode === 'DARK_STORE'
+                ? `Fulfilled Dispatches (${filteredBills.length})`
+                : `Stored Customer Bills (${filteredBills.length})`}
             </h3>
           </div>
 

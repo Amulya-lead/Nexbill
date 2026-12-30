@@ -126,9 +126,9 @@ const MODE_META: Record<
     badgeClass: 'border-[#cfd7e6] bg-[#f1f4f9] text-[#0A1428]',
     visibleTabs: ['pos', 'inventory', 'out-of-stock', 'damaged', 'payments', 'refunds', 'overview'],
     tabLabels: {
-      pos: { label: 'Dispatch & Picking', subtitle: 'Pack & bill orders' },
-      inventory: { label: 'Warehouse Stock', subtitle: 'Bins & restocking' },
-      payments: { label: 'Orders & Invoices', subtitle: 'Stored invoices' },
+      pos: { label: 'App Orders & Dispatch', subtitle: 'Swiggy, Blinkit & picking' },
+      inventory: { label: 'Warehouse Stock', subtitle: 'Bins & app catalog sync' },
+      payments: { label: 'Dispatch Archive', subtitle: 'Fulfilled packing slips' },
       refunds: { label: 'Returns', subtitle: 'RTO & proof check' },
     },
   },
