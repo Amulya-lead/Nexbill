@@ -6,14 +6,19 @@ import {
   HardDriveDownload,
   RefreshCw,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { formatINR } from '../core/money';
 import {
   createBackupNow,
-  downloadArchivedBackup,
   extractRestorableBackupState,
   fetchBackupCatalog,
+  loadArchivedBackupState,
 } from '../core/backupService';
+import {
+  printStoreBackupPdfReport,
+  type StoreBackupPdfInput,
+} from '../core/receiptPrinter';
 import type { BackupCatalogSummary, BackupSnapshotMeta, NexBillState } from '../core/types';
 
 interface BackupVaultPanelProps {
@@ -33,6 +38,7 @@ export const BackupVaultPanel: React.FC<BackupVaultPanelProps> = ({
 }) => {
   const [catalog, setCatalog] = useState<BackupCatalogSummary | null>(null);
   const [busy, setBusy] = useState<'manual' | 'daily' | 'restore' | 'refresh' | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<StoreBackupPdfInput | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadCatalog = useCallback(async () => {
@@ -109,11 +115,66 @@ export const BackupVaultPanel: React.FC<BackupVaultPanelProps> = ({
     e.target.value = '';
   };
 
-  const handleDownloadEntry = async (meta: BackupSnapshotMeta) => {
-    const ok = await downloadArchivedBackup(meta, state);
-    if (ok) {
-      setFeedback({ type: 'ok', text: `Downloaded ${meta.fileName}.` });
+  const buildPdfPayloadFromState = (
+    snapState: NexBillState,
+    meta: BackupSnapshotMeta,
+  ): StoreBackupPdfInput => {
+    const activeTenant = snapState.tenants.find((t) => t.id === state.activeTenantId) ?? snapState.tenants[0];
+    const tenantId = activeTenant?.id ?? state.activeTenantId;
+    const activeBranch = snapState.branches.find(
+      (b) => b.tenantId === tenantId && b.id === state.activeBranchId,
+    ) ?? snapState.branches.find((b) => b.tenantId === tenantId);
+
+    const tenantInvoices = snapState.invoices.filter((i) => i.tenantId === tenantId);
+    const tenantProducts = snapState.products.filter((p) => p.tenantId === tenantId);
+
+    let cashPaise = 0;
+    let upiPaise = 0;
+    let cardPaise = 0;
+    let totalRevenuePaise = 0;
+    let gstTotalPaise = 0;
+
+    for (const inv of tenantInvoices) {
+      if (inv.status === 'RETURNED') continue;
+      totalRevenuePaise += inv.grandTotalPaise;
+      gstTotalPaise += inv.cgstTotalPaise + inv.sgstTotalPaise;
+      if (inv.payment.method === 'CASH') cashPaise += inv.grandTotalPaise;
+      else if (inv.payment.method === 'UPI_RAZORPAY') upiPaise += inv.grandTotalPaise;
+      else if (inv.payment.method === 'CARD_RAZORPAY') cardPaise += inv.grandTotalPaise;
     }
+
+    return {
+      fileName: meta.fileName.replace(/\.json$/i, '.pdf'),
+      dateLabel: meta.dateLabel,
+      backupKind: meta.kind,
+      storeName: activeTenant?.name ?? 'NexBill Store',
+      gstin: activeTenant?.gstin,
+      branchName: activeBranch?.name ?? 'Main Branch',
+      cashPaise,
+      upiPaise,
+      cardPaise,
+      totalRevenuePaise,
+      gstTotalPaise,
+      productsCount: tenantProducts.length,
+      invoices: tenantInvoices.map((inv) => ({
+        invoiceNumber: inv.invoiceNumber,
+        createdAt: inv.createdAt,
+        method:
+          inv.payment.method === 'CASH'
+            ? 'Cash'
+            : inv.payment.method === 'UPI_RAZORPAY'
+              ? 'UPI'
+              : 'Card',
+        itemsSummary: inv.lines.map((l) => `${l.qty}× ${l.name}`).join(', '),
+        grandTotalPaise: inv.grandTotalPaise,
+      })),
+    };
+  };
+
+  const handleDownloadEntry = async (meta: BackupSnapshotMeta) => {
+    const snap = await loadArchivedBackupState(meta, state);
+    const payload = buildPdfPayloadFromState(snap, meta);
+    setPdfPreview(payload);
   };
 
   return (
@@ -248,7 +309,7 @@ export const BackupVaultPanel: React.FC<BackupVaultPanelProps> = ({
               Daily Basis Automatic Backups
             </h3>
             <p className="text-xs text-[#47526B]">
-              One self-contained backup snapshot generated automatically per day (`nexbill-daily-YYYY-MM-DD.json`).
+              One formatted PDF backup report generated per day (`nexbill-daily-YYYY-MM-DD.pdf`).
             </p>
           </div>
           <button
@@ -284,7 +345,9 @@ export const BackupVaultPanel: React.FC<BackupVaultPanelProps> = ({
                     <td className="px-5 py-3 font-mono-num font-bold text-[#0A1428]">
                       {item.dateLabel}
                     </td>
-                    <td className="px-5 py-3 font-mono-num text-[#47526B]">{item.fileName}</td>
+                    <td className="px-5 py-3 font-mono-num text-[#47526B]">
+                      {item.fileName.replace(/\.json$/i, '.pdf')}
+                    </td>
                     <td className="px-5 py-3 font-mono-num font-semibold text-[#0A1428]">
                       {item.billsCount}
                     </td>
@@ -301,7 +364,7 @@ export const BackupVaultPanel: React.FC<BackupVaultPanelProps> = ({
                         className="inline-flex items-center gap-1 rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3 py-1 text-[11px] font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors cursor-pointer"
                       >
                         <Download className="h-3 w-3" />
-                        Download
+                        PDF
                       </button>
                     </td>
                   </tr>
@@ -337,7 +400,9 @@ export const BackupVaultPanel: React.FC<BackupVaultPanelProps> = ({
                     <td className="px-5 py-3 text-[#47526B]">
                       {new Date(item.createdAt).toLocaleString()}
                     </td>
-                    <td className="px-5 py-3 font-mono-num text-[#0A1428]">{item.fileName}</td>
+                    <td className="px-5 py-3 font-mono-num text-[#0A1428]">
+                      {item.fileName.replace(/\.json$/i, '.pdf')}
+                    </td>
                     <td className="px-5 py-3 font-mono-num font-semibold text-[#0A1428]">
                       {item.billsCount}
                     </td>
@@ -351,13 +416,147 @@ export const BackupVaultPanel: React.FC<BackupVaultPanelProps> = ({
                         className="inline-flex items-center gap-1 rounded-lg border border-[#EBE3D8] bg-white px-3 py-1 text-[11px] font-semibold text-[#0A1428] hover:border-[#C2440F] hover:text-[#C2440F] transition-colors cursor-pointer"
                       >
                         <Download className="h-3 w-3 text-[#C2440F]" />
-                        Download
+                        PDF
                       </button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Store Backup PDF Preview & Download Modal */}
+      {pdfPreview && (
+        <div
+          onClick={() => setPdfPreview(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1428]/45 p-4 backdrop-blur-xs animate-backdrop-fade"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] p-5 sm:p-6 shadow-2xl space-y-4 animate-card-enter"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+                  {pdfPreview.backupKind === 'daily' ? 'Daily Automatic Backup PDF' : 'Manual Backup PDF'}
+                </span>
+                <h3 className="font-serif-editorial text-xl font-normal text-[#0A1428]">
+                  {pdfPreview.fileName}
+                </h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await printStoreBackupPdfReport(pdfPreview);
+                    if (res.ok) {
+                      setFeedback({
+                        type: 'ok',
+                        text: res.filePath
+                          ? `Saved PDF backup to ${res.filePath}`
+                          : `Opened PDF save/print dialog for ${pdfPreview.fileName}.`,
+                      });
+                    } else if (res.error && res.error !== 'Save cancelled') {
+                      setFeedback({ type: 'err', text: res.error });
+                    }
+                  }}
+                  className="btn-burnt inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download / Save PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfPreview(null)}
+                  aria-label="Close PDF preview"
+                  className="rounded-full border border-[#EBE3D8] bg-white p-1.5 text-[#47526B] hover:border-[#C2440F] hover:text-[#C2440F] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#e7dfd4] bg-white overflow-hidden shadow-sm">
+              <div className="h-1.5 bg-gradient-to-r from-[#0A1428] via-[#C2440F] to-[#F29A63]" />
+              <div className="p-5 space-y-4">
+                <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#EBE3D8] pb-3">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
+                      Confidential Store Snapshot Report
+                    </p>
+                    <h4 className="font-serif-editorial text-xl text-[#0A1428]">
+                      {pdfPreview.storeName}
+                    </h4>
+                    <p className="text-xs text-[#47526B]">
+                      {pdfPreview.branchName}
+                      {pdfPreview.gstin ? ` · GSTIN ${pdfPreview.gstin}` : ''}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] uppercase tracking-wider text-[#47526B]">Backup Date</p>
+                    <p className="font-mono-num text-sm font-bold text-[#C2440F]">
+                      {pdfPreview.dateLabel}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+                  <div className="rounded-xl bg-[#0A1428] p-3 text-white">
+                    <span className="text-[10px] uppercase text-[#F29A63] block font-bold">Total Revenue</span>
+                    <span className="font-mono-num text-base font-extrabold">{formatINR(pdfPreview.totalRevenuePaise)}</span>
+                  </div>
+                  <div className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-3">
+                    <span className="text-[10px] uppercase text-[#47526B] block font-bold">Cash</span>
+                    <span className="font-mono-num text-base font-extrabold text-[#157f5c]">{formatINR(pdfPreview.cashPaise)}</span>
+                  </div>
+                  <div className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-3">
+                    <span className="text-[10px] uppercase text-[#47526B] block font-bold">UPI / QR</span>
+                    <span className="font-mono-num text-base font-extrabold text-[#C2440F]">{formatINR(pdfPreview.upiPaise)}</span>
+                  </div>
+                  <div className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-3">
+                    <span className="text-[10px] uppercase text-[#47526B] block font-bold">Card</span>
+                    <span className="font-mono-num text-base font-extrabold text-[#0A1428]">{formatINR(pdfPreview.cardPaise)}</span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-y border-[#0A1428]/20 bg-[#FAF6F0] text-[10px] uppercase tracking-wider text-[#47526B]">
+                      <tr>
+                        <th className="px-3 py-2">#</th>
+                        <th className="px-3 py-2">Bill No.</th>
+                        <th className="px-3 py-2">Items</th>
+                        <th className="px-3 py-2">Mode</th>
+                        <th className="px-3 py-2">Date &amp; Time</th>
+                        <th className="px-3 py-2 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EBE3D8]">
+                      {pdfPreview.invoices.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="px-3 py-6 text-center text-[#47526B]">
+                            No bills recorded in this store snapshot yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        pdfPreview.invoices.map((inv, idx) => (
+                          <tr key={`${inv.invoiceNumber}-${idx}`}>
+                            <td className="px-3 py-2 font-mono-num text-[#47526B]">{idx + 1}</td>
+                            <td className="px-3 py-2 font-mono-num font-bold text-[#C2440F]">{inv.invoiceNumber}</td>
+                            <td className="px-3 py-2 text-[#0A1428]">{inv.itemsSummary}</td>
+                            <td className="px-3 py-2 text-[#47526B]">{inv.method}</td>
+                            <td className="px-3 py-2 text-[#47526B]">{new Date(inv.createdAt).toLocaleString()}</td>
+                            <td className="px-3 py-2 text-right font-mono-num font-bold text-[#0A1428]">{formatINR(inv.grandTotalPaise)}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}

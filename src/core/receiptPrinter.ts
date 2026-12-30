@@ -467,6 +467,17 @@ export async function printStockActivityPdfReport(opts: {
   const safeSlug = opts.dateHeading.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase();
   const suggestedFileName = `NexBill-Stock-Activity-${safeSlug || 'backup'}.pdf`;
 
+  return exportHtmlReportAsPdf(fullHtml, bodyHtml, suggestedFileName);
+}
+
+/**
+ * Shared delivery pipeline for A4 PDF reports (Electron save-pdf dialog -> Electron print -> Browser print-to-PDF).
+ */
+async function exportHtmlReportAsPdf(
+  fullHtml: string,
+  bodyHtml: string,
+  suggestedFileName: string,
+): Promise<{ ok: boolean; filePath?: string; error?: string }> {
   if (typeof window !== 'undefined' && window.nexbillDesktop?.saveHtmlAsPdf) {
     try {
       const res = await window.nexbillDesktop.saveHtmlAsPdf(fullHtml, suggestedFileName);
@@ -518,4 +529,126 @@ export async function printStockActivityPdfReport(opts: {
       }, 90);
     });
   });
+}
+
+export interface StoreBackupPdfInput {
+  fileName: string;
+  dateLabel: string;
+  backupKind: 'daily' | 'manual';
+  storeName: string;
+  gstin?: string;
+  branchName: string;
+  cashPaise: number;
+  upiPaise: number;
+  cardPaise: number;
+  totalRevenuePaise: number;
+  gstTotalPaise: number;
+  productsCount: number;
+  invoices: Array<{
+    invoiceNumber: string;
+    createdAt: string;
+    method: string;
+    itemsSummary: string;
+    grandTotalPaise: number;
+  }>;
+}
+
+/**
+ * Generates and downloads/prints a formatted A4 Store Backup PDF containing strictly
+ * active-store revenue breakdown, tax totals, and stored bills.
+ */
+export async function printStoreBackupPdfReport(
+  opts: StoreBackupPdfInput,
+): Promise<{ ok: boolean; filePath?: string; error?: string }> {
+  const kindLabel =
+    opts.backupKind === 'daily' ? 'Daily Automatic Backup Report' : 'Manual Point-in-Time Backup Report';
+
+  const invoiceRowsHtml = opts.invoices.length
+    ? opts.invoices
+        .map((inv, idx) => {
+          const parsedDate = new Date(inv.createdAt);
+          const timeText = Number.isNaN(parsedDate.getTime())
+            ? inv.createdAt
+            : parsedDate.toLocaleString();
+          return `<tr>
+            <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;color:#47526B;">${idx + 1}</td>
+            <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;font-family:monospace;font-weight:700;color:#0A1428;">${escapeHtml(inv.invoiceNumber)}</td>
+            <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;color:#47526B;font-size:10.5px;">${escapeHtml(timeText)}</td>
+            <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;font-weight:600;color:#7a2b0b;">${escapeHtml(inv.method)}</td>
+            <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;color:#0A1428;">${escapeHtml(inv.itemsSummary)}</td>
+            <td style="padding:7px 8px;border-bottom:1px solid #ece3d8;text-align:right;font-weight:700;color:#0A1428;">${escapeHtml(formatINR(inv.grandTotalPaise))}</td>
+          </tr>`;
+        })
+        .join('')
+    : `<tr><td colspan="6" style="padding:18px;text-align:center;color:#647188;">No completed bills recorded in this store snapshot.</td></tr>`;
+
+  const bodyHtml = `<div style="width:740px;max-width:100%;margin:0 auto;background:#ffffff;border:1px solid #e7dfd4;border-radius:12px;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif;color:#0A1428;font-size:12px;">
+    <div style="height:6px;background:linear-gradient(90deg,#0A1428 0%,#C2440F 60%,#F29A63 100%);"></div>
+    <div style="padding:20px 24px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid #ebe3d8;padding-bottom:12px;margin-bottom:14px;">
+        <div>
+          <div style="font-size:10px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:#C2440F;">${escapeHtml(kindLabel)}</div>
+          <h1 style="margin:4px 0 2px;font-family:Georgia,serif;font-size:22px;font-weight:400;color:#0A1428;">${escapeHtml(opts.storeName)}</h1>
+          <div style="font-size:11px;color:#47526B;">Branch: ${escapeHtml(opts.branchName)}${opts.gstin ? ` · GSTIN: ${escapeHtml(opts.gstin)}` : ''}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:#47526B;">Snapshot Date</div>
+          <div style="font-size:14px;font-weight:700;color:#C2440F;">${escapeHtml(opts.dateLabel)}</div>
+          <div style="font-size:10px;color:#647188;font-family:monospace;">${escapeHtml(opts.fileName)}</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px;">
+        <div style="border:1px solid #ebe3d8;background:#FAF6F0;border-radius:8px;padding:10px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:0.1em;color:#47526B;">Total Revenue</div>
+          <div style="font-size:15px;font-weight:700;color:#0A1428;margin-top:3px;">${escapeHtml(formatINR(opts.totalRevenuePaise))}</div>
+        </div>
+        <div style="border:1px solid #ebe3d8;background:#F3FAF6;border-radius:8px;padding:10px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:0.1em;color:#47526B;">Cash</div>
+          <div style="font-size:15px;font-weight:700;color:#157f5c;margin-top:3px;">${escapeHtml(formatINR(opts.cashPaise))}</div>
+        </div>
+        <div style="border:1px solid #ebe3d8;background:#FFF7F2;border-radius:8px;padding:10px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:0.1em;color:#47526B;">UPI / QR</div>
+          <div style="font-size:15px;font-weight:700;color:#C2440F;margin-top:3px;">${escapeHtml(formatINR(opts.upiPaise))}</div>
+        </div>
+        <div style="border:1px solid #ebe3d8;background:#F5F7FA;border-radius:8px;padding:10px;">
+          <div style="font-size:9px;text-transform:uppercase;letter-spacing:0.1em;color:#47526B;">Card</div>
+          <div style="font-size:15px;font-weight:700;color:#0A1428;margin-top:3px;">${escapeHtml(formatINR(opts.cardPaise))}</div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;background:#FAF6F0;border:1px solid #ebe3d8;border-radius:8px;padding:8px 12px;margin-bottom:14px;font-size:11px;color:#47526B;">
+        <span>Stored Bills: <strong style="color:#0A1428;">${opts.invoices.length}</strong></span>
+        <span>GST Collected: <strong style="color:#0A1428;">${escapeHtml(formatINR(opts.gstTotalPaise))}</strong></span>
+        <span>Catalogue SKUs: <strong style="color:#0A1428;">${opts.productsCount}</strong></span>
+      </div>
+
+      <table style="width:100%;border-collapse:collapse;font-size:11px;">
+        <thead>
+          <tr style="background:#FAF6F0;border-top:1px solid #0A1428;border-bottom:1px solid #0A1428;text-transform:uppercase;font-size:9.5px;color:#47526B;">
+            <th style="padding:8px;text-align:left;">#</th>
+            <th style="padding:8px;text-align:left;">Invoice</th>
+            <th style="padding:8px;text-align:left;">Date &amp; Time</th>
+            <th style="padding:8px;text-align:left;">Tender</th>
+            <th style="padding:8px;text-align:left;">Items</th>
+            <th style="padding:8px;text-align:right;">Total</th>
+          </tr>
+        </thead>
+        <tbody>${invoiceRowsHtml}</tbody>
+      </table>
+
+      <div style="margin-top:16px;padding-top:10px;border-top:1px dashed #d5c9bc;display:flex;justify-content:space-between;font-size:10px;color:#647188;">
+        <span>NexBill Retail OS · Confidential Store Ledger Backup</span>
+        <span>Generated ${new Date().toLocaleString()}</span>
+      </div>
+    </div>
+  </div>`;
+
+  const fullHtml = `<!doctype html><html><head><meta charset="utf-8" /><title>${escapeHtml(opts.fileName)}</title><style>@page{size:A4;margin:10mm;}*{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;}body{margin:0;padding:10px;background:#fff;}</style></head><body>${bodyHtml}</body></html>`;
+
+  const normalizedName = opts.fileName.toLowerCase().endsWith('.pdf')
+    ? opts.fileName
+    : `${opts.fileName.replace(/\.json$/i, '')}.pdf`;
+
+  return exportHtmlReportAsPdf(fullHtml, bodyHtml, normalizedName);
 }

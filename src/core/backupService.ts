@@ -321,6 +321,35 @@ export async function downloadArchivedBackup(
   return true;
 }
 
+export async function loadArchivedBackupState(
+  meta: BackupSnapshotMeta,
+  fallbackState: NexBillState,
+): Promise<NexBillState> {
+  for (const base of API_BASE_CANDIDATES) {
+    try {
+      const res = await fetch(
+        `${base}/api/backups/download?kind=${encodeURIComponent(meta.kind)}&file=${encodeURIComponent(meta.fileName)}`,
+        { cache: 'no-store' },
+      );
+      if (res.ok) {
+        const raw = await res.text();
+        const extracted = extractRestorableBackupState(raw);
+        if (extracted) return extracted;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  const localEntry = readBrowserStore().find((e) => e.meta.fileName === meta.fileName);
+  if (localEntry) {
+    const extracted = extractRestorableBackupState(localEntry.json);
+    if (extracted) return extracted;
+  }
+
+  return fallbackState;
+}
+
 export function extractRestorableBackupState(rawText: string): NexBillState | null {
   try {
     const parsed = JSON.parse(rawText) as { state?: NexBillState } & Partial<NexBillState>;
