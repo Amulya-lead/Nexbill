@@ -4,6 +4,70 @@ const path = require('path');
 const { migrateStateSecretsNode } = require('./store-persistence.cjs');
 
 const SCOPE_KEY = 'nexbill_primary_workspace';
+const CLOUD_TIMEOUT_MS = 8000;
+const CHUNK_SIZE = 200;
+const BASE_BACKOFF_MS = 15_000;
+const MAX_BACKOFF_MS = 300_000;
+
+const cloudCircuit = {
+  state: 'CLOSED', // CLOSED | OPEN | HALF_OPEN
+  consecutiveFailures: 0,
+  nextAttemptAt: 0,
+  lastSuccessAt: null,
+  lastError: null,
+  totalPushes: 0,
+};
+
+function getCloudSyncTelemetry() {
+  return {
+    circuitState: cloudCircuit.state,
+    consecutiveFailures: cloudCircuit.consecutiveFailures,
+    nextRetryInSec:
+      cloudCircuit.state === 'OPEN' && cloudCircuit.nextAttemptAt > Date.now()
+        ? Math.ceil((cloudCircuit.nextAttemptAt - Date.now()) / 1000)
+        : 0,
+    lastSuccessAt: cloudCircuit.lastSuccessAt,
+    lastError: cloudCircuit.lastError,
+    totalPushes: cloudCircuit.totalPushes,
+  };
+}
+
+function resetCloudCircuitBreaker() {
+  cloudCircuit.state = 'CLOSED';
+  cloudCircuit.consecutiveFailures = 0;
+  cloudCircuit.nextAttemptAt = 0;
+  cloudCircuit.lastError = null;
+}
+
+function recordCloudSuccess() {
+  cloudCircuit.state = 'CLOSED';
+  cloudCircuit.consecutiveFailures = 0;
+  cloudCircuit.nextAttemptAt = 0;
+  cloudCircuit.lastSuccessAt = new Date().toISOString();
+  cloudCircuit.lastError = null;
+  cloudCircuit.totalPushes += 1;
+}
+
+function recordCloudFailure(reason) {
+  cloudCircuit.consecutiveFailures += 1;
+  cloudCircuit.lastError = reason || 'Cloud request failed';
+  // Open circuit on repeated transient or permission errors to protect quotas and throughput
+  if (cloudCircuit.consecutiveFailures >= 2) {
+    cloudCircuit.state = 'OPEN';
+    const exponent = Math.min(4, cloudCircuit.consecutiveFailures - 2);
+    const delayMs = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, exponent));
+    cloudCircuit.nextAttemptAt = Date.now() + delayMs;
+  }
+}
+
+function canAttemptCloudCall() {
+  if (cloudCircuit.state !== 'OPEN') return true;
+  if (Date.now() >= cloudCircuit.nextAttemptAt) {
+    cloudCircuit.state = 'HALF_OPEN';
+    return true;
+  }
+  return false;
+}
 
 function parseDotEnvFile(filePath) {
   const vars = {};
@@ -76,39 +140,62 @@ function makeHeaders(anonKey, extra = {}) {
   };
 }
 
+function createTimeoutSignal(ms = CLOUD_TIMEOUT_MS) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  if (timer && typeof timer.unref === 'function') timer.unref();
+  return ac.signal;
+}
+
 async function pullSupabaseSnapshot(config) {
-  if (!config) return null;
+  if (!config || !canAttemptCloudCall()) return null;
   try {
     const endpoint = `${config.url}/rest/v1/nexbill_store_sync?scope_key=eq.${SCOPE_KEY}&select=state_json,version`;
-    const res = await fetch(endpoint, { headers: makeHeaders(config.anonKey) });
-    if (!res.ok) return null;
+    const res = await fetch(endpoint, {
+      headers: makeHeaders(config.anonKey),
+      signal: createTimeoutSignal(CLOUD_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      recordCloudFailure(`HTTP ${res.status}`);
+      return null;
+    }
     const rows = await res.json();
     const row = Array.isArray(rows) ? rows[0] : null;
+    recordCloudSuccess();
     if (!row || !row.state_json || !Array.isArray(row.state_json.tenants)) return null;
     return {
       version: typeof row.version === 'number' ? row.version : Date.now(),
       state: row.state_json,
     };
-  } catch {
+  } catch (err) {
+    recordCloudFailure(err instanceof Error ? err.message : 'Network error');
     return null;
   }
 }
 
-async function upsertRows(config, table, rows) {
+async function upsertRowsChunked(config, table, rows) {
   if (!rows || !rows.length) return;
-  try {
-    await fetch(`${config.url}/rest/v1/${table}?on_conflict=id`, {
-      method: 'POST',
-      headers: makeHeaders(config.anonKey, { Prefer: 'resolution=merge-duplicates,return=minimal' }),
-      body: JSON.stringify(rows),
-    });
-  } catch {
-    // ignore background table mirror errors while offline
+  for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+    const chunk = rows.slice(i, i + CHUNK_SIZE);
+    try {
+      await fetch(`${config.url}/rest/v1/${table}?on_conflict=id`, {
+        method: 'POST',
+        headers: makeHeaders(config.anonKey, { Prefer: 'resolution=merge-duplicates,return=minimal' }),
+        body: JSON.stringify(chunk),
+        signal: createTimeoutSignal(CLOUD_TIMEOUT_MS),
+      });
+    } catch {
+      // Non-fatal background table mirror chunk error
+    }
   }
 }
 
 async function pushSupabaseSnapshot(config, rawState) {
   if (!config || !rawState || !Array.isArray(rawState.tenants)) return false;
+  if (!canAttemptCloudCall()) return false;
   const state = migrateStateSecretsNode(rawState);
   try {
     const nextVersion = Date.now();
@@ -121,11 +208,15 @@ async function pushSupabaseSnapshot(config, rawState) {
         version: nextVersion,
         updated_at: new Date().toISOString(),
       }),
+      signal: createTimeoutSignal(CLOUD_TIMEOUT_MS),
     });
-    if (!res.ok) return false;
+    if (!res.ok) {
+      recordCloudFailure(`HTTP ${res.status}`);
+      return false;
+    }
 
     await Promise.all([
-      upsertRows(
+      upsertRowsChunked(
         config,
         'nexbill_tenants',
         (state.tenants || []).map((t) => ({
@@ -138,7 +229,7 @@ async function pushSupabaseSnapshot(config, rawState) {
           manager_approval_pin: t.managerApprovalPin,
         })),
       ),
-      upsertRows(
+      upsertRowsChunked(
         config,
         'nexbill_branches',
         (state.branches || []).map((b) => ({
@@ -151,7 +242,7 @@ async function pushSupabaseSnapshot(config, rawState) {
           active_counters: b.activeCounters,
         })),
       ),
-      upsertRows(
+      upsertRowsChunked(
         config,
         'nexbill_employees',
         (state.employees || []).map((e) => ({
@@ -170,7 +261,7 @@ async function pushSupabaseSnapshot(config, rawState) {
           opening_float_paise: e.openingFloatPaise,
         })),
       ),
-      upsertRows(
+      upsertRowsChunked(
         config,
         'nexbill_products',
         (state.products || []).map((p) => ({
@@ -196,10 +287,10 @@ async function pushSupabaseSnapshot(config, rawState) {
           image_url: p.imageUrl ?? null,
         })),
       ),
-      upsertRows(
+      upsertRowsChunked(
         config,
         'nexbill_sales',
-        (state.invoices || []).map((inv) => ({
+        (state.invoices || []).slice(0, 400).map((inv) => ({
           id: inv.id,
           tenant_id: inv.tenantId,
           branch_id: inv.branchId,
@@ -221,14 +312,14 @@ async function pushSupabaseSnapshot(config, rawState) {
           created_at: inv.createdAt,
         })),
       ),
-      upsertRows(
+      upsertRowsChunked(
         config,
         'nexbill_stock_ledger',
-        (state.stockLedger || []).slice(0, 100).map((l) => ({
+        (state.stockLedger || []).slice(0, 200).map((l) => ({
           id: l.id,
           tenant_id: l.tenantId,
           branch_id: l.branchId,
-          product_id: l.productId,
+          product_id: pIdOrEmpty(l.productId),
           sku: l.sku,
           product_name: l.productName,
           delta_qty: l.deltaQty,
@@ -240,14 +331,22 @@ async function pushSupabaseSnapshot(config, rawState) {
         })),
       ),
     ]);
+    recordCloudSuccess();
     return true;
-  } catch {
+  } catch (err) {
+    recordCloudFailure(err instanceof Error ? err.message : 'Network error');
     return false;
   }
+}
+
+function pIdOrEmpty(id) {
+  return typeof id === 'string' ? id : '';
 }
 
 module.exports = {
   getSupabaseEnvConfig,
   pullSupabaseSnapshot,
   pushSupabaseSnapshot,
+  getCloudSyncTelemetry,
+  resetCloudCircuitBreaker,
 };

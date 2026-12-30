@@ -274,10 +274,14 @@ function getLocalTimestampKey(date = new Date()) {
   return `${datePart}_${hh}${mm}${ss}`;
 }
 
+function getWalFilePath(filePath) {
+  return filePath.replace(/\.json$/i, '.wal.ndjson');
+}
+
 function writeJsonAtomic(targetPath, dataObj, withRecoveryBackup = false) {
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const jsonText = JSON.stringify(dataObj, null, 2);
+  const jsonText = JSON.stringify(dataObj);
   const checksum = crypto.createHash('sha256').update(jsonText, 'utf8').digest('hex');
 
   if (withRecoveryBackup && fs.existsSync(targetPath)) {
@@ -322,10 +326,124 @@ function writeJsonAtomic(targetPath, dataObj, withRecoveryBackup = false) {
   }
 }
 
-function tryParseValidStoreFile(candidatePath) {
+async function writeJsonAtomicAsync(targetPath, dataObj, withRecoveryBackup = false) {
+  const dir = path.dirname(targetPath);
+  await fs.promises.mkdir(dir, { recursive: true });
+  const jsonText = JSON.stringify(dataObj);
+  const checksum = crypto.createHash('sha256').update(jsonText, 'utf8').digest('hex');
+
+  if (withRecoveryBackup) {
+    try {
+      const existingRaw = await fs.promises.readFile(targetPath, 'utf8');
+      const existingParsed = JSON.parse(existingRaw);
+      if (existingParsed && Array.isArray(existingParsed.tenants)) {
+        const bakPath = targetPath.replace(/\.json$/i, '.bak.json');
+        await fs.promises.writeFile(bakPath, existingRaw, 'utf8');
+      }
+    } catch {
+      // Preserve last valid .bak.json if primary missing or invalid
+    }
+  }
+
+  const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`;
+  const handle = await fs.promises.open(tmpPath, 'w');
+  try {
+    await handle.writeFile(jsonText, 'utf8');
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  try {
+    await fs.promises.rename(tmpPath, targetPath);
+  } catch {
+    await fs.promises.copyFile(tmpPath, targetPath);
+    await fs.promises.unlink(tmpPath).catch(() => {});
+  }
+
+  if (withRecoveryBackup) {
+    const shaPath = targetPath.replace(/\.json$/i, '.sha256');
+    await fs.promises.writeFile(shaPath, checksum, 'utf8').catch(() => {});
+  }
+}
+
+let walSequence = 0;
+
+async function appendWalRecordAsync(storeFilePath, incomingState, scope = 'retail', authorizedTenantId = null) {
+  const walPath = getWalFilePath(storeFilePath);
+  await fs.promises.mkdir(path.dirname(walPath), { recursive: true });
+  const entryCore = {
+    seq: ++walSequence,
+    ts: Date.now(),
+    scope,
+    tenantId: authorizedTenantId || null,
+    state: incomingState,
+  };
+  const bodyJson = JSON.stringify(entryCore);
+  const sha256 = crypto.createHash('sha256').update(bodyJson, 'utf8').digest('hex');
+  const line = `${JSON.stringify({ ...entryCore, sha256 })}\n`;
+  await fs.promises.appendFile(walPath, line, 'utf8');
+}
+
+async function clearWalFileAsync(storeFilePath) {
+  const walPath = getWalFilePath(storeFilePath);
+  try {
+    await fs.promises.unlink(walPath);
+  } catch {
+    // ignore ENOENT
+  }
+}
+
+function replayWalRecords(storeFilePath, baseState) {
+  const walPath = getWalFilePath(storeFilePath);
+  if (!fs.existsSync(walPath)) return { state: baseState, replayed: 0 };
+  let current = baseState;
+  let replayed = 0;
+  try {
+    const raw = fs.readFileSync(walPath, 'utf8');
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (!parsed || typeof parsed.sha256 !== 'string' || !parsed.state) continue;
+        const { sha256, ...rest } = parsed;
+        const expected = crypto.createHash('sha256').update(JSON.stringify(rest), 'utf8').digest('hex');
+        if (sha256 !== expected) continue; // Ignore torn/incomplete crash tail lines cleanly
+        current = mergeScopedState(current, rest.state, rest.scope || 'retail', rest.tenantId || null);
+        current = migrateStateSecretsNode(current);
+        replayed += 1;
+      } catch {
+        // Ignore truncated last WAL line on crash recovery
+      }
+    }
+    if (replayed > 0 && current) {
+      writeJsonAtomic(storeFilePath, current, true);
+    }
+    try {
+      fs.unlinkSync(walPath);
+    } catch {
+      // ignore cleanup
+    }
+  } catch {
+    // ignore unreadable WAL
+  }
+  return { state: current, replayed };
+}
+
+function tryParseValidStoreFile(candidatePath, verifySidecarSha = false) {
   try {
     if (!fs.existsSync(candidatePath)) return null;
     const raw = fs.readFileSync(candidatePath, 'utf8');
+    if (verifySidecarSha) {
+      const shaPath = candidatePath.replace(/\.json$/i, '.sha256');
+      if (fs.existsSync(shaPath)) {
+        const expectedSha = fs.readFileSync(shaPath, 'utf8').trim().toLowerCase();
+        const actualSha = crypto.createHash('sha256').update(raw, 'utf8').digest('hex').toLowerCase();
+        if (expectedSha && /^[a-f0-9]{64}$/.test(expectedSha) && actualSha !== expectedSha) {
+          return null; // Integrity mismatch -> trigger .bak.json recovery
+        }
+      }
+    }
     const parsed = JSON.parse(raw);
     const extracted =
       parsed && parsed.state && Array.isArray(parsed.state.tenants) ? parsed.state : parsed;
@@ -339,51 +457,60 @@ function tryParseValidStoreFile(candidatePath) {
 }
 
 function readStoreSafe(filePath) {
-  const primary = tryParseValidStoreFile(filePath);
-  if (primary) {
-    return primary;
-  }
+  let recovered = tryParseValidStoreFile(filePath, true);
 
-  // Crash-recovery fallback 1: rolling .bak.json
-  const bakPath = filePath.replace(/\.json$/i, '.bak.json');
-  const fromBak = tryParseValidStoreFile(bakPath);
-  if (fromBak) {
-    console.warn('[store-persistence] Primary store unreadable; recovered from .bak.json');
-    try {
-      writeJsonAtomic(filePath, fromBak, false);
-    } catch {
-      // ignore restore write failure
+  if (!recovered) {
+    // Crash-recovery fallback 1: rolling .bak.json
+    const bakPath = filePath.replace(/\.json$/i, '.bak.json');
+    const fromBak = tryParseValidStoreFile(bakPath, false);
+    if (fromBak) {
+      console.warn('[store-persistence] Primary store unreadable or checksum failed; recovered from .bak.json');
+      try {
+        writeJsonAtomic(filePath, fromBak, false);
+      } catch {
+        // ignore restore write failure
+      }
+      recovered = fromBak;
     }
-    return fromBak;
   }
 
-  // Crash-recovery fallback 2: newest daily backup
-  try {
-    const { dailyDir } = getBackupDirs(filePath);
-    if (fs.existsSync(dailyDir)) {
-      const files = fs
-        .readdirSync(dailyDir)
-        .filter((f) => f.endsWith('.json'))
-        .sort()
-        .reverse();
-      for (const f of files) {
-        const recovered = tryParseValidStoreFile(path.join(dailyDir, f));
-        if (recovered) {
-          console.warn(`[store-persistence] Recovered store from daily backup ${f}`);
-          try {
-            writeJsonAtomic(filePath, recovered, false);
-          } catch {
-            // ignore restore write failure
+  if (!recovered) {
+    // Crash-recovery fallback 2: newest daily backup
+    try {
+      const { dailyDir } = getBackupDirs(filePath);
+      if (fs.existsSync(dailyDir)) {
+        const files = fs
+          .readdirSync(dailyDir)
+          .filter((f) => f.endsWith('.json'))
+          .sort()
+          .reverse();
+        for (const f of files) {
+          const fromDaily = tryParseValidStoreFile(path.join(dailyDir, f), false);
+          if (fromDaily) {
+            console.warn(`[store-persistence] Recovered store from daily backup ${f}`);
+            try {
+              writeJsonAtomic(filePath, fromDaily, false);
+            } catch {
+              // ignore restore write failure
+            }
+            recovered = fromDaily;
+            break;
           }
-          return recovered;
         }
       }
+    } catch {
+      // ignore recovery scan error
     }
-  } catch {
-    // ignore recovery scan error
   }
 
-  return null;
+  // Crash-recovery step 3: replay any un-checkpointed WAL entries
+  const walOut = replayWalRecords(filePath, recovered);
+  if (walOut.replayed > 0) {
+    console.info(`[store-persistence] Replayed ${walOut.replayed} WAL transaction(s) cleanly after restart`);
+    recovered = walOut.state;
+  }
+
+  return recovered;
 }
 
 function mergeArrayByKey(primaryList, secondaryList, keyField = 'id', preferReviewedStatus = false) {
@@ -884,8 +1011,14 @@ function registerDesktopBackupIpc({
 
 module.exports = {
   getSharedStoreFilePath,
+  getWalFilePath,
   readStoreSafe,
   mergeScopedState,
+  writeJsonAtomic,
+  writeJsonAtomicAsync,
+  appendWalRecordAsync,
+  clearWalFileAsync,
+  replayWalRecords,
   writeStoreScopedAtomic,
   ensureDailyBackup,
   createManualBackupSnapshot,
