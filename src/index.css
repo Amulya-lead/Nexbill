@@ -417,24 +417,6 @@ body {
   animation-delay: 255ms;
 }
 
-@keyframes ribbonScroll {
-  0% {
-    transform: translateX(0);
-  }
-  100% {
-    transform: translateX(-50%);
-  }
-}
-
-.animate-ribbon-loop {
-  animation: ribbonScroll 36s linear infinite;
-  will-change: transform;
-}
-
-.animate-ribbon-loop:hover {
-  animation-play-state: paused;
-}
-
 @keyframes wordRise {
   0% {
     opacity: 0;
@@ -453,6 +435,38 @@ body {
   animation: wordRise 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.nex-spotlight-surface {
+  position: relative;
+}
+
+.nex-spotlight-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    520px circle at var(--spot-x, 50%) var(--spot-y, 35%),
+    rgba(242, 154, 99, 0.14),
+    transparent 65%
+  );
+  opacity: 0;
+  transition: opacity 380ms ease;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.nex-spotlight-surface:hover::before {
+  opacity: 1;
+}
+
+.nex-panel-glide {
+  transition:
+    flex-grow 680ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 680ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 320ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-word-rise,
   .animate-editorial-item,
@@ -466,10 +480,12 @@ body {
   .animate-cart-pop,
   .animate-amount-pulse,
   .animate-proverb-swap,
-  .animate-photo-drift,
-  .animate-ribbon-loop {
+  .animate-photo-drift {
     animation: none !important;
     transform: none !important;
+  }
+  .nex-spotlight-surface::before {
+    display: none !important;
   }
   .btn-terracotta,
   .btn-burnt {
