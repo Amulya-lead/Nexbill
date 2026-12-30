@@ -883,4 +883,173 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
       }).ok,
     ).toBe(true);
   });
+
+  it('enforces server scrypt encryption, zero password/cross-tenant leakage, signed token checks, and brute-force lockout', async () => {
+    const { createRequire } = await import('module');
+    const cryptoNode = await import('crypto');
+    const req = createRequire(import.meta.url);
+    const persistence = req('../../server/store-persistence.cjs');
+    const authSession = req('../../server/auth-session.cjs');
+
+    // 1. OpenSSL scrypt password hashing + timing-safe verification + PBKDF2 v1/v2 verification
+    const scryptHash = persistence.hashSecretNode('StrongPass#2026');
+    expect(scryptHash.startsWith('nbsec$scrypt$')).toBe(true);
+    expect(scryptHash).not.toContain('StrongPass#2026');
+    expect(persistence.verifySecretNode('StrongPass#2026', scryptHash)).toBe(true);
+    expect(persistence.verifySecretNode('WrongPass', scryptHash)).toBe(false);
+
+    // 2. Build multi-tenant state with Store Alpha and Store Beta
+    let multiState = createAdminProvisionedWorkspace();
+    const storeB = adminProvisionStore(multiState, {
+      businessName: 'Store Beta',
+      legalName: 'Beta Retail LLP',
+      gstin: '27BETA1234K1Z9',
+      city: 'Mumbai',
+      plan: 'ENTERPRISE_PRO',
+      operatingMode: 'KIOSK',
+      managerApprovalPin: '7777',
+      branchName: 'Beta Bandra',
+      branchCode: 'BET1',
+      branchAddress: 'Linking Road, Mumbai',
+      activeCounters: 2,
+    });
+    expect(storeB.ok).toBe(true);
+    multiState = storeB.state;
+    const empB = adminIssueCredentials(multiState, {
+      tenantId: storeB.tenant!.id,
+      branchId: storeB.branch!.id,
+      name: 'Beta Owner',
+      role: 'OWNER',
+      email: 'owner@beta.test',
+      password: 'BetaPassword#1',
+      shiftPin: '8888',
+      maxDiscountPct: 20,
+      openingFloatPaise: 100000,
+    });
+    expect(empB.ok).toBe(true);
+    multiState = persistence.migrateStateSecretsNode(empB.state);
+
+    // 3. Public login directory leaks zero emails, revenues, hashes, or store financials
+    const publicDir = authSession.getPublicLoginDirectory(multiState, false);
+    expect(publicDir.hasProvisionedStores).toBe(true);
+    expect(JSON.stringify(publicDir)).not.toContain('owner@alpha.test');
+    expect(JSON.stringify(publicDir)).not.toContain('nbsec$');
+    const adminDir = authSession.getPublicLoginDirectory(multiState, true);
+    expect(adminDir).toEqual({ storesCount: 2, branchesCount: 2, staffCount: 2 });
+
+    // 4. Server-side retail login upgrades weak v1/v2 hash to scrypt & returns zero hashes and zero cross-tenant data
+    const secretKey = cryptoNode.randomBytes(32);
+    const loginRes = authSession.authenticateRetailRequest(
+      multiState,
+      { mode: 'PORTAL', email: 'owner@alpha.test', password: 'Password123' },
+      '127.0.0.1',
+      secretKey,
+    );
+    expect(loginRes.ok).toBe(true);
+    expect(loginRes.token.startsWith('nb_tok.')).toBe(true);
+    expect(loginRes.upgradedState).toBeTruthy();
+
+    // Verify upgraded password hash on server is OpenSSL scrypt
+    const upgradedAlphaEmp = loginRes.upgradedState.employees.find(
+      (e: { email?: string }) => e.email === 'owner@alpha.test',
+    );
+    expect(upgradedAlphaEmp.password.startsWith('nbsec$scrypt$')).toBe(true);
+
+    // Sanitized response to Store Alpha must NEVER contain Store Beta or ANY secret hash
+    const retailJson = JSON.stringify(loginRes.sanitizedState);
+    expect(retailJson).not.toContain('nbsec$');
+    expect(retailJson).not.toContain('Store Beta');
+    expect(retailJson).not.toContain('owner@beta.test');
+    expect(loginRes.sanitizedState.platformAdmin).toBeNull();
+    expect(loginRes.sanitizedState.employees[0].password).toBeUndefined();
+    expect(loginRes.sanitizedState.employees[0].shiftPin).toBeUndefined();
+    expect(loginRes.sanitizedState.tenants[0].managerApprovalPin).toBe('__SERVER_VERIFIED__');
+
+    // 5. Admin sanitization strips all hashes and all confidential store financial data
+    const adminSanitized = persistence.sanitizeStateForScope(loginRes.upgradedState, 'admin');
+    const adminJson = JSON.stringify(adminSanitized);
+    expect(adminJson).not.toContain('nbsec$');
+    expect(adminSanitized.platformAdmin.password).toBe('__ENCRYPTED__');
+    expect(adminSanitized.invoices).toHaveLength(0);
+    expect(adminSanitized.products).toHaveLength(0);
+    expect(adminSanitized.employees.every((e: { hasShiftPin?: boolean }) => e.hasShiftPin === true)).toBe(true);
+
+    // 6. Merge isolation prevents Store Alpha from overwriting Store Beta & preserves hashes on Admin edits
+    const tamperedRetail = {
+      ...loginRes.sanitizedState,
+      products: [
+        ...loginRes.sanitizedState.products,
+        {
+          id: 'prd_forged_beta',
+          tenantId: storeB.tenant!.id,
+          branchId: storeB.branch!.id,
+          sku: 'FORGED',
+          barcode: '999999',
+          name: 'Injected',
+          category: 'Fresh & Dairy',
+          unit: 'Unit',
+          hsnCode: '0401',
+          gstRatePct: 0,
+          mrpPaise: 100,
+          sellingPricePaise: 100,
+          costPricePaise: 50,
+          priceVersion: 1,
+          stockQty: 99,
+          reorderLevel: 1,
+          batchNo: 'X',
+          expiryDate: '2027-01-01',
+          supplierId: '',
+        },
+      ],
+    };
+    const mergedAfterTamper = persistence.mergeScopedState(
+      loginRes.upgradedState,
+      tamperedRetail,
+      'retail',
+      multiState.tenants[0].id,
+    );
+    expect(
+      mergedAfterTamper.products.some((p: { id: string }) => p.id === 'prd_forged_beta'),
+    ).toBe(false);
+
+    const mergedAfterAdminSave = persistence.mergeScopedState(
+      loginRes.upgradedState,
+      adminSanitized,
+      'admin',
+    );
+    const preservedEmp = mergedAfterAdminSave.employees.find(
+      (e: { email?: string }) => e.email === 'owner@alpha.test',
+    );
+    expect(preservedEmp.password.startsWith('nbsec$scrypt$')).toBe(true);
+
+    // 7. Signed token verification, tampering rejection & logout revocation
+    const validCheck = authSession.verifySessionToken(secretKey, loginRes.token, 'retail', loginRes.upgradedState);
+    expect(validCheck.ok).toBe(true);
+    const scopeCheck = authSession.verifySessionToken(secretKey, loginRes.token, 'admin', loginRes.upgradedState);
+    expect(scopeCheck.ok).toBe(false);
+    expect(scopeCheck.status).toBe(403);
+    const tamperedTok = `${loginRes.token.slice(0, -4)}XXXX`;
+    expect(authSession.verifySessionToken(secretKey, tamperedTok, 'retail').ok).toBe(false);
+    authSession.revokeSessionToken(secretKey, loginRes.token);
+    expect(authSession.verifySessionToken(secretKey, loginRes.token, 'retail').ok).toBe(false);
+
+    // 8. Brute-force lockout after 5 bad attempts
+    for (let i = 0; i < 5; i += 1) {
+      const fail = authSession.authenticateRetailRequest(
+        loginRes.upgradedState,
+        { mode: 'PORTAL', email: 'brute@alpha.test', password: 'wrong' },
+        '10.0.0.99',
+        secretKey,
+      );
+      expect(fail.status).toBe(401);
+    }
+    const locked = authSession.authenticateRetailRequest(
+      loginRes.upgradedState,
+      { mode: 'PORTAL', email: 'brute@alpha.test', password: 'wrong' },
+      '10.0.0.99',
+      secretKey,
+    );
+    expect(locked.ok).toBe(false);
+    expect(locked.status).toBe(429);
+  });
 });

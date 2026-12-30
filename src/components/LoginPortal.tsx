@@ -17,7 +17,11 @@ import {
   Sparkles,
   WifiOff,
 } from 'lucide-react';
-import { authenticatePortalLogin } from '../core/retailStore';
+import {
+  fetchAuthDirectory,
+  loginRetailServerOrDesktop,
+  type AuthDirectoryBranch,
+} from '../core/authClient';
 import type { NexBillState } from '../core/types';
 import { DesktopTitleBar } from './DesktopTitleBar';
 import { NexBillBrand, RETAIL_PROVERBS } from './NexBillBrand';
@@ -29,12 +33,9 @@ export interface LoginPrefill {
 }
 
 interface LoginPortalProps {
-  state: NexBillState;
   initialPrefill?: LoginPrefill | null;
   onBackHome: () => void;
-  onUpdateState: (next: NexBillState) => void;
-  onRefreshStore?: () => Promise<NexBillState | null>;
-  onEnterWorkspace: (destination: 'overview' | 'pos', authenticatedState?: NexBillState) => void;
+  onEnterWorkspace: (destination: 'overview' | 'pos', authenticatedState: NexBillState) => void;
 }
 
 const LOGIN_HIGHLIGHTS = [
@@ -67,21 +68,18 @@ const LOGIN_HIGHLIGHTS = [
 const COUNTERS = ['CTR-01', 'CTR-02', 'CTR-03', 'CTR-04'] as const;
 
 export const LoginPortal: React.FC<LoginPortalProps> = ({
-  state,
   initialPrefill,
   onBackHome,
-  onUpdateState,
-  onRefreshStore,
   onEnterWorkspace,
 }) => {
   const [loginMode, setLoginMode] = useState<'PORTAL' | 'POS'>(initialPrefill?.mode ?? 'PORTAL');
   const [email, setEmail] = useState(initialPrefill?.email ?? '');
   const [password, setPassword] = useState('');
   const [showSecret, setShowSecret] = useState(false);
-  const [selectedBranchId, setSelectedBranchId] = useState(
-    initialPrefill?.branchId || state.activeBranchId || state.branches[0]?.id || '',
-  );
-  const [selectedCounterId, setSelectedCounterId] = useState(state.activeCounterId || 'CTR-01');
+  const [directoryBranches, setDirectoryBranches] = useState<AuthDirectoryBranch[]>([]);
+  const [hasProvisionedStores, setHasProvisionedStores] = useState(true);
+  const [selectedBranchId, setSelectedBranchId] = useState(initialPrefill?.branchId || '');
+  const [selectedCounterId, setSelectedCounterId] = useState('CTR-01');
   const [shiftPin, setShiftPin] = useState('');
   const [showPinPad, setShowPinPad] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
@@ -91,14 +89,30 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [isRefreshingDir, setIsRefreshingDir] = useState(false);
 
-  const hasProvisionedStores = state.tenants.length > 0 && state.employees.length > 0;
   const activeHighlight = LOGIN_HIGHLIGHTS[highlightIdx] ?? LOGIN_HIGHLIGHTS[0];
   const HighlightIcon = activeHighlight.icon;
   const proverb = RETAIL_PROVERBS[proverbIdx % RETAIL_PROVERBS.length];
 
+  const loadDirectory = async (syncCloud = true) => {
+    setIsRefreshingDir(true);
+    try {
+      const dir = await fetchAuthDirectory('retail', syncCloud);
+      if (dir.ok) {
+        setHasProvisionedStores(Boolean(dir.hasProvisionedStores));
+        const branches = Array.isArray(dir.branches) ? dir.branches : [];
+        setDirectoryBranches(branches);
+        setSelectedBranchId((prev) =>
+          branches.some((b) => b.id === prev) ? prev : branches[0]?.id || '',
+        );
+      }
+    } finally {
+      setIsRefreshingDir(false);
+    }
+  };
+
   useEffect(() => {
-    void onRefreshStore?.();
-  }, [onRefreshStore]);
+    void loadDirectory(true);
+  }, []);
 
   useEffect(() => {
     if (!initialPrefill) return;
@@ -111,16 +125,6 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
   }, [initialPrefill]);
 
   useEffect(() => {
-    const branchExists = state.branches.some((b) => b.id === selectedBranchId);
-    if (state.branches.length > 0 && !branchExists) {
-      const validActive = state.branches.some((b) => b.id === state.activeBranchId)
-        ? state.activeBranchId
-        : state.branches[0].id;
-      setSelectedBranchId(validActive);
-    }
-  }, [state.activeBranchId, state.branches, selectedBranchId]);
-
-  useEffect(() => {
     if (showcasePaused) return;
     const timer = window.setInterval(() => {
       setHighlightIdx((i) => (i + 1) % LOGIN_HIGHLIGHTS.length);
@@ -129,8 +133,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
   }, [showcasePaused]);
 
   const handleRefreshDirectory = () => {
-    setIsRefreshingDir(true);
-    void Promise.resolve(onRefreshStore?.()).finally(() => setIsRefreshingDir(false));
+    void loadDirectory(true);
   };
 
   const handleSignInSubmit = async (e: React.FormEvent) => {
@@ -138,11 +141,10 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
     setIsSigningIn(true);
     setErrorMsg(null);
     try {
-      const latestState = (await onRefreshStore?.()) ?? state;
-      const effectiveBranchId = latestState.branches.some((b) => b.id === selectedBranchId)
+      const effectiveBranchId = directoryBranches.some((b) => b.id === selectedBranchId)
         ? selectedBranchId
-        : latestState.branches[0]?.id;
-      const res = authenticatePortalLogin(latestState, {
+        : directoryBranches[0]?.id;
+      const res = await loginRetailServerOrDesktop({
         mode: loginMode,
         email,
         password,
@@ -150,12 +152,13 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
         counterId: selectedCounterId,
         shiftPin,
       });
-      if (!res.ok) {
+      if (!res.ok || !res.state) {
         setErrorMsg(res.error ?? 'Authentication failed.');
         return;
       }
       setErrorMsg(null);
-      onUpdateState(res.state);
+      setPassword('');
+      setShiftPin('');
       onEnterWorkspace(loginMode === 'POS' ? 'pos' : 'overview', res.state);
     } finally {
       setIsSigningIn(false);
@@ -499,14 +502,14 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
                       <label className="block text-xs">
                         <span className="font-semibold text-[#0A1428]">Branch Location</span>
                         <select
-                          value={selectedBranchId || state.branches[0]?.id || ''}
+                          value={selectedBranchId || directoryBranches[0]?.id || ''}
                           onChange={(e) => setSelectedBranchId(e.target.value)}
                           className="mt-1.5 w-full rounded-xl border border-[#EBE3D8] bg-[#FCF9F5] px-3.5 py-2.5 text-xs font-semibold text-[#0A1428] transition-all focus:border-[#C2440F] focus:bg-white focus:ring-4 focus:ring-[#C2440F]/10 focus:outline-none"
                         >
-                          {state.branches.length === 0 ? (
+                          {directoryBranches.length === 0 ? (
                             <option value="">None available</option>
                           ) : (
-                            state.branches.map((b) => (
+                            directoryBranches.map((b) => (
                               <option key={b.id} value={b.id}>
                                 {b.code} · {b.name}
                               </option>

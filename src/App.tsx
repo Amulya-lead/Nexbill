@@ -29,16 +29,22 @@ import { DarkStoreWorkspace } from './components/DarkStoreWorkspace';
 import { KioskPosWorkspace } from './components/KioskPosWorkspace';
 import { RefundsWorkspace } from './components/RefundsWorkspace';
 import {
+  clearAuthToken,
+  getAuthToken,
+  logoutServerOrDesktop,
+  verifySessionServerOrDesktop,
+} from './core/authClient';
+import {
   switchBranch,
   toggleNetworkMode,
 } from './core/retailStore';
-import type { NexBillState, StoreOperatingMode } from './core/types';
+import type { StoreOperatingMode } from './core/types';
 import { useNexBillStore } from './core/useNexBillStore';
 
 type SurfaceView = 'home' | 'login' | 'workspace';
 
-const RETAIL_SESSION_KEY = 'nexbill_retail_auth_session_v1';
 const LAST_SURFACE_KEY = 'nexbill_last_surface_v1';
+const LAST_TAB_KEY = 'nexbill_retail_active_tab_v2';
 
 function readLastSurface(): SurfaceView | null {
   if (typeof window === 'undefined') return null;
@@ -60,60 +66,33 @@ function writeLastSurface(next: SurfaceView) {
   }
 }
 
-interface SavedRetailSession {
-  authenticated: boolean;
-  employeeId: string;
-  tenantId: string;
-  branchId: string;
-  counterId: string;
-  activeTab: WorkspaceTab;
-}
-
-function readSavedRetailSession(): SavedRetailSession | null {
-  if (typeof window === 'undefined') return null;
+function readSavedRetailTab(): WorkspaceTab {
+  if (typeof window === 'undefined') return 'pos';
   try {
-    const raw = window.localStorage.getItem(RETAIL_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SavedRetailSession>;
-    if (!parsed.authenticated || !parsed.employeeId) return null;
-    const validTab: WorkspaceTab =
-      parsed.activeTab === 'pos' ||
-      parsed.activeTab === 'inventory' ||
-      parsed.activeTab === 'out-of-stock' ||
-      parsed.activeTab === 'damaged' ||
-      parsed.activeTab === 'payments' ||
-      parsed.activeTab === 'refunds' ||
-      parsed.activeTab === 'overview'
-        ? parsed.activeTab
-        : 'pos';
-    return {
-      authenticated: true,
-      employeeId: parsed.employeeId,
-      tenantId: parsed.tenantId ?? '',
-      branchId: parsed.branchId ?? '',
-      counterId: parsed.counterId ?? 'CTR-01',
-      activeTab: validTab,
-    };
+    const tab = window.localStorage.getItem(LAST_TAB_KEY);
+    if (
+      tab === 'pos' ||
+      tab === 'inventory' ||
+      tab === 'out-of-stock' ||
+      tab === 'damaged' ||
+      tab === 'payments' ||
+      tab === 'refunds' ||
+      tab === 'overview'
+    ) {
+      return tab;
+    }
+    return 'pos';
   } catch {
-    return null;
+    return 'pos';
   }
 }
 
-function writeSavedRetailSession(session: SavedRetailSession) {
+function writeSavedRetailTab(tab: WorkspaceTab) {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(RETAIL_SESSION_KEY, JSON.stringify(session));
+    window.localStorage.setItem(LAST_TAB_KEY, tab);
   } catch {
-    // ignore storage quota errors
-  }
-}
-
-function clearSavedRetailSession() {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem(RETAIL_SESSION_KEY);
-  } catch {
-    // ignore
+    // ignore storage errors
   }
 }
 
@@ -171,96 +150,81 @@ const NAV_ITEMS: Array<{
 ];
 
 export function App() {
-  const { state, isDesktopApp, commitState, refreshFromStoreApi } = useNexBillStore();
   const [surface, setSurface] = useState<SurfaceView>(() => {
-    const saved = readSavedRetailSession();
-    if (saved?.authenticated) return 'workspace';
+    if (getAuthToken('retail')) return 'workspace';
     const last = readLastSurface();
     if (last === 'login') return 'login';
     return 'home';
   });
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>(
-    () => readSavedRetailSession()?.activeTab ?? 'pos',
-  );
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>(() => readSavedRetailTab());
   const [loginPrefill, setLoginPrefill] = useState<LoginPrefill | null>(null);
   const [isRefreshingPage, setIsRefreshingPage] = useState(false);
   const [sliderCollapsed, setSliderCollapsed] = useState(false);
-  const hasRestoredSessionRef = useRef(false);
+  const [verifyingSession, setVerifyingSession] = useState(() => Boolean(getAuthToken('retail')));
+  const verifiedOnceRef = useRef(false);
+
+  const {
+    state,
+    isDesktopApp,
+    commitState,
+    applyAuthenticatedState,
+    clearWorkspaceData,
+  } = useNexBillStore('retail', {
+    onSessionInvalidated: () => {
+      verifiedOnceRef.current = false;
+      setVerifyingSession(false);
+      setSurface('login');
+    },
+  });
 
   // Remember the active screen across browser/desktop refreshes
   useEffect(() => {
     writeLastSurface(surface);
   }, [surface]);
 
-  // Restore saved login once across page refreshes or after initial cloud/API hydration
+  // Verify real HMAC-signed token with Server / Electron on load or refresh
   useEffect(() => {
-    const saved = readSavedRetailSession();
-    if (!saved?.authenticated) return;
-    if (state.tenants.length === 0 || state.employees.length === 0) return;
-
-    // Keep the user on workspace while hydration completes; only drop to login if the saved staff ID is actually absent
-    const matchedEmp = state.employees.find((e) => e.id === saved.employeeId);
-    if (!matchedEmp) {
-      clearSavedRetailSession();
-      hasRestoredSessionRef.current = false;
-      setSurface('login');
+    const token = getAuthToken('retail');
+    if (!token) {
+      setVerifyingSession(false);
+      if (surface === 'workspace') setSurface('login');
       return;
     }
-
-    if (surface !== 'workspace') {
-      setActiveTab(saved.activeTab);
-      setSurface('workspace');
+    if (verifiedOnceRef.current) {
+      setVerifyingSession(false);
+      return;
     }
+    verifiedOnceRef.current = true;
 
-    if (!hasRestoredSessionRef.current) {
-      hasRestoredSessionRef.current = true;
-      const needsContextRestore =
-        state.activeEmployeeId !== matchedEmp.id ||
-        (saved.tenantId &&
-          state.tenants.some((t) => t.id === saved.tenantId) &&
-          state.activeTenantId !== saved.tenantId);
-
-      if (needsContextRestore) {
-        const targetTenantId = state.tenants.some((t) => t.id === saved.tenantId)
-          ? saved.tenantId
-          : matchedEmp.tenantId;
-        const targetBranchId = state.branches.some(
-          (b) => b.id === saved.branchId && b.tenantId === targetTenantId,
-        )
-          ? saved.branchId
-          : matchedEmp.branchId;
-        commitState({
-          ...state,
-          activeTenantId: targetTenantId,
-          activeBranchId: targetBranchId,
-          activeEmployeeId: matchedEmp.id,
-          activeRole: matchedEmp.role,
-          activeCounterId: saved.counterId || state.activeCounterId,
-        });
+    let cancelled = false;
+    void verifySessionServerOrDesktop('retail').then((res) => {
+      if (cancelled) return;
+      setVerifyingSession(false);
+      if (res.ok && res.state) {
+        applyAuthenticatedState(res.state);
+        setSurface('workspace');
+      } else if (res.unauthorized) {
+        clearAuthToken('retail');
+        clearWorkspaceData();
+        setSurface('login');
       }
-    }
-  }, [commitState, state, surface]);
-
-  // Keep saved session updated as user switches workspace tabs, stores, or branches
-  useEffect(() => {
-    if (surface !== 'workspace') return;
-    const saved = readSavedRetailSession();
-    const empId = state.activeEmployeeId || saved?.employeeId;
-    if (!empId) return;
-    writeSavedRetailSession({
-      authenticated: true,
-      employeeId: empId,
-      tenantId: state.activeTenantId,
-      branchId: state.activeBranchId,
-      counterId: state.activeCounterId,
-      activeTab,
     });
-  }, [surface, activeTab, state.activeEmployeeId, state.activeTenantId, state.activeBranchId, state.activeCounterId]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyAuthenticatedState, clearWorkspaceData, surface]);
+
+  useEffect(() => {
+    if (surface === 'workspace') {
+      writeSavedRetailTab(activeTab);
+    }
+  }, [surface, activeTab]);
 
   const handleOpenSwitchLogin = async (prefill?: LoginPrefill) => {
-    hasRestoredSessionRef.current = false;
-    clearSavedRetailSession();
-    await refreshFromStoreApi(true);
+    verifiedOnceRef.current = false;
+    await logoutServerOrDesktop('retail');
+    clearWorkspaceData();
     setLoginPrefill(prefill ?? null);
     setSurface('login');
   };
@@ -286,28 +250,19 @@ export function App() {
     );
   }
 
-  if (surface === 'login' || (state.tenants.length === 0 && !readSavedRetailSession()?.authenticated)) {
+  if (surface === 'login' || (!verifyingSession && !getAuthToken('retail'))) {
     return (
       <LoginPortal
-        state={state}
         initialPrefill={loginPrefill}
         onBackHome={() => {
-          clearSavedRetailSession();
+          void logoutServerOrDesktop('retail');
+          clearWorkspaceData();
           setSurface('home');
         }}
-        onUpdateState={commitState}
-        onRefreshStore={refreshFromStoreApi}
-        onEnterWorkspace={(destination, authenticatedState?: NexBillState) => {
-          hasRestoredSessionRef.current = true;
-          const authSnapshot = authenticatedState ?? state;
-          writeSavedRetailSession({
-            authenticated: true,
-            employeeId: authSnapshot.activeEmployeeId,
-            tenantId: authSnapshot.activeTenantId,
-            branchId: authSnapshot.activeBranchId,
-            counterId: authSnapshot.activeCounterId,
-            activeTab: destination,
-          });
+        onEnterWorkspace={(destination, authenticatedState) => {
+          verifiedOnceRef.current = true;
+          applyAuthenticatedState(authenticatedState);
+          writeSavedRetailTab(destination);
           setActiveTab(destination);
           setSurface('workspace');
         }}
@@ -315,7 +270,7 @@ export function App() {
     );
   }
 
-  if (surface === 'workspace' && state.tenants.length === 0) {
+  if (surface === 'workspace' && (verifyingSession || state.tenants.length === 0)) {
     return (
       <div className="h-screen flex flex-col bg-[#FCFAF7] text-[#0A1428]">
         <DesktopTitleBar title="NexBill Retail OS" />
@@ -323,7 +278,7 @@ export function App() {
           <NexBillBrand variant="full" theme="light" size="md" />
           <div className="inline-flex items-center gap-2 rounded-full border border-[#F2CDB3] bg-white px-4 py-1.5 text-xs font-semibold text-[#C2440F] shadow-2xs">
             <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-            Restoring your store session...
+            Verifying encrypted session...
           </div>
         </div>
       </div>

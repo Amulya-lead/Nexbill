@@ -2,19 +2,84 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const SECRET_PREFIX = 'nbsec$v1$';
-const PBKDF2_ITERATIONS = 2048;
+const SECRET_PREFIX_SCRYPT = 'nbsec$scrypt$';
+const SECRET_PREFIX_V1 = 'nbsec$v1$';
+const SECRET_PREFIX_V2 = 'nbsec$v2$';
+const PBKDF2_V1_ITERATIONS = 2048;
+const SCRYPT_OPTS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const PLACEHOLDER_SECRETS = new Set([
+  '__REDACTED__',
+  '__ENCRYPTED__',
+  '__SERVER_VERIFIED__',
+]);
+
+function isPlaceholderSecret(val) {
+  return typeof val === 'string' && PLACEHOLDER_SECRETS.has(val);
+}
 
 function isHashedSecretNode(val) {
-  return typeof val === 'string' && val.startsWith(SECRET_PREFIX);
+  return (
+    typeof val === 'string' &&
+    (val.startsWith(SECRET_PREFIX_SCRYPT) ||
+      val.startsWith(SECRET_PREFIX_V2) ||
+      val.startsWith(SECRET_PREFIX_V1))
+  );
+}
+
+function isStrongSecretNode(val) {
+  return typeof val === 'string' && val.startsWith(SECRET_PREFIX_SCRYPT);
 }
 
 function hashSecretNode(plainText) {
-  if (!plainText || typeof plainText !== 'string') return '';
+  if (!plainText || typeof plainText !== 'string' || isPlaceholderSecret(plainText)) return '';
   if (isHashedSecretNode(plainText)) return plainText;
   const salt = crypto.randomBytes(16);
-  const dk = crypto.pbkdf2Sync(plainText, salt, PBKDF2_ITERATIONS, 32, 'sha256');
-  return `${SECRET_PREFIX}${salt.toString('hex')}$${dk.toString('hex')}`;
+  const dk = crypto.scryptSync(plainText, salt, 32, SCRYPT_OPTS);
+  return `${SECRET_PREFIX_SCRYPT}${salt.toString('hex')}$${dk.toString('hex')}`;
+}
+
+function safeEqualHexOrUtf8(aBuf, bBuf) {
+  if (!aBuf || !bBuf || aBuf.length !== bBuf.length) return false;
+  return crypto.timingSafeEqual(aBuf, bBuf);
+}
+
+function verifySecretNode(plainInput, storedSecret) {
+  if (!storedSecret || typeof plainInput !== 'string' || isPlaceholderSecret(storedSecret)) {
+    return false;
+  }
+  try {
+    if (storedSecret.startsWith(SECRET_PREFIX_SCRYPT)) {
+      const rest = storedSecret.slice(SECRET_PREFIX_SCRYPT.length);
+      const parts = rest.split('$');
+      if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+      const salt = Buffer.from(parts[0], 'hex');
+      const expected = Buffer.from(parts[1], 'hex');
+      const derived = crypto.scryptSync(plainInput, salt, 32, SCRYPT_OPTS);
+      return safeEqualHexOrUtf8(derived, expected);
+    }
+    if (storedSecret.startsWith(SECRET_PREFIX_V2)) {
+      const parts = storedSecret.slice(SECRET_PREFIX_V2.length).split('$');
+      if (parts.length !== 3 || !parts[1] || !parts[2]) return false;
+      const iters = Math.max(1000, Number.parseInt(parts[0], 10) || 10000);
+      const salt = Buffer.from(parts[1], 'hex');
+      const expected = Buffer.from(parts[2], 'hex');
+      const derived = crypto.pbkdf2Sync(plainInput, salt, iters, 32, 'sha256');
+      return safeEqualHexOrUtf8(derived, expected);
+    }
+    if (storedSecret.startsWith(SECRET_PREFIX_V1)) {
+      const parts = storedSecret.slice(SECRET_PREFIX_V1.length).split('$');
+      if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+      const salt = Buffer.from(parts[0], 'hex');
+      const expected = Buffer.from(parts[1], 'hex');
+      const derived = crypto.pbkdf2Sync(plainInput, salt, PBKDF2_V1_ITERATIONS, 32, 'sha256');
+      return safeEqualHexOrUtf8(derived, expected);
+    }
+    const a = Buffer.from(plainInput, 'utf8');
+    const b = Buffer.from(String(storedSecret), 'utf8');
+    return safeEqualHexOrUtf8(a, b);
+  } catch {
+    return false;
+  }
 }
 
 function migrateStateSecretsNode(stateObj) {
@@ -22,35 +87,45 @@ function migrateStateSecretsNode(stateObj) {
   const nextAdmin = stateObj.platformAdmin
     ? {
         ...stateObj.platformAdmin,
-        password: isHashedSecretNode(stateObj.platformAdmin.password)
-          ? stateObj.platformAdmin.password
-          : hashSecretNode(stateObj.platformAdmin.password || ''),
+        password:
+          isHashedSecretNode(stateObj.platformAdmin.password) ||
+          isPlaceholderSecret(stateObj.platformAdmin.password)
+            ? stateObj.platformAdmin.password
+            : hashSecretNode(stateObj.platformAdmin.password || ''),
       }
     : undefined;
 
   const nextTenants = Array.isArray(stateObj.tenants)
     ? stateObj.tenants.map((t) => ({
         ...t,
-        managerApprovalPin: isHashedSecretNode(t.managerApprovalPin)
-          ? t.managerApprovalPin
-          : hashSecretNode(t.managerApprovalPin || '0000'),
+        managerApprovalPin:
+          isHashedSecretNode(t.managerApprovalPin) || isPlaceholderSecret(t.managerApprovalPin)
+            ? t.managerApprovalPin
+            : hashSecretNode(t.managerApprovalPin || '0000'),
       }))
     : [];
 
   const nextEmployees = Array.isArray(stateObj.employees)
-    ? stateObj.employees.map((e) => ({
-        ...e,
-        password: e.password
-          ? isHashedSecretNode(e.password)
-            ? e.password
-            : hashSecretNode(e.password)
-          : undefined,
-        shiftPin: e.shiftPin
-          ? isHashedSecretNode(e.shiftPin)
-            ? e.shiftPin
-            : hashSecretNode(e.shiftPin)
-          : undefined,
-      }))
+    ? stateObj.employees.map((e) => {
+        const cleaned = { ...e };
+        delete cleaned.hasPassword;
+        delete cleaned.hasShiftPin;
+        return {
+          ...cleaned,
+          password:
+            e.password && !isPlaceholderSecret(e.password)
+              ? isHashedSecretNode(e.password)
+                ? e.password
+                : hashSecretNode(e.password)
+              : undefined,
+          shiftPin:
+            e.shiftPin && !isPlaceholderSecret(e.shiftPin)
+              ? isHashedSecretNode(e.shiftPin)
+                ? e.shiftPin
+                : hashSecretNode(e.shiftPin)
+              : undefined,
+        };
+      })
     : [];
 
   return {
@@ -61,20 +136,110 @@ function migrateStateSecretsNode(stateObj) {
   };
 }
 
-function sanitizeStateForScope(stateObj, scope = 'retail') {
+function sanitizeEmployees(employees) {
+  return (Array.isArray(employees) ? employees : []).map((e) => ({
+    ...e,
+    password: undefined,
+    shiftPin: undefined,
+    hasPassword: Boolean(e.password && !isPlaceholderSecret(e.password)),
+    hasShiftPin: Boolean(e.shiftPin && !isPlaceholderSecret(e.shiftPin)),
+  }));
+}
+
+function sanitizeStateForScope(stateObj, scope = 'retail', tenantId = null, sessionMeta = null) {
   if (!stateObj || typeof stateObj !== 'object') return stateObj;
-  if (scope === 'admin') return stateObj;
-  // Never expose platformAdmin credentials hash to Retail OS / public web clients
+  if (scope === 'admin') {
+    return {
+      ...stateObj,
+      platformAdmin: stateObj.platformAdmin
+        ? {
+            name: stateObj.platformAdmin.name,
+            email: stateObj.platformAdmin.email,
+            password: '__ENCRYPTED__',
+            createdAt: stateObj.platformAdmin.createdAt,
+          }
+        : undefined,
+      tenants: (stateObj.tenants || []).map((t) => ({
+        ...t,
+        managerApprovalPin: '__ENCRYPTED__',
+      })),
+      employees: sanitizeEmployees(stateObj.employees),
+      // Keep admin dashboard strictly isolated from confidential store financial & stock data
+      products: [],
+      suppliers: [],
+      purchaseOrders: [],
+      invoices: [],
+      returns: [],
+      refundApplications: [],
+      damagedReports: [],
+      stockLedger: [],
+      approvalRequests: [],
+      riskAlerts: [],
+      auditEvents: [],
+      syncOutbox: [],
+    };
+  }
+
+  return sanitizeStateForTenant(stateObj, tenantId, sessionMeta);
+}
+
+function sanitizeStateForTenant(stateObj, tenantId, sessionMeta = null) {
+  if (!stateObj || typeof stateObj !== 'object') return stateObj;
+  const resolvedTenantId =
+    tenantId ||
+    stateObj.activeTenantId ||
+    (Array.isArray(stateObj.tenants) && stateObj.tenants[0]?.id) ||
+    '';
+
+  const tenantFilter = (arr) =>
+    (Array.isArray(arr) ? arr : []).filter((item) => item && item.tenantId === resolvedTenantId);
+
+  const scopedTenants = (stateObj.tenants || [])
+    .filter((t) => t && t.id === resolvedTenantId)
+    .map((t) => ({
+      ...t,
+      managerApprovalPin: '__SERVER_VERIFIED__',
+    }));
+
+  const scopedBranches = tenantFilter(stateObj.branches);
+  const scopedBranchIds = new Set(scopedBranches.map((b) => b.id));
+  const scopedSeq = {};
+  if (stateObj.sequenceCounters && typeof stateObj.sequenceCounters === 'object') {
+    for (const [k, v] of Object.entries(stateObj.sequenceCounters)) {
+      if (scopedBranchIds.has(k)) scopedSeq[k] = v;
+    }
+  }
+
+  const desiredBranchId = sessionMeta?.branchId || stateObj.activeBranchId;
+  const validBranch = scopedBranches.find((b) => b.id === desiredBranchId) || scopedBranches[0];
+  const scopedEmployees = sanitizeEmployees(tenantFilter(stateObj.employees));
+  const desiredEmpId = sessionMeta?.employeeId || stateObj.activeEmployeeId;
+  const validEmp = scopedEmployees.find((e) => e.id === desiredEmpId) || scopedEmployees[0];
+
   return {
     ...stateObj,
-    platformAdmin: stateObj.platformAdmin
-      ? {
-          name: stateObj.platformAdmin.name,
-          email: stateObj.platformAdmin.email,
-          password: '__REDACTED__',
-          createdAt: stateObj.platformAdmin.createdAt,
-        }
-      : undefined,
+    platformAdmin: null,
+    activeTenantId: resolvedTenantId,
+    activeBranchId: validBranch?.id || '',
+    activeCounterId: sessionMeta?.counterId || stateObj.activeCounterId || 'CTR-01',
+    activeEmployeeId: validEmp?.id || '',
+    activeRole: sessionMeta?.role || validEmp?.role || stateObj.activeRole || 'CASHIER',
+    tenants: scopedTenants,
+    branches: scopedBranches,
+    employees: scopedEmployees,
+    products: tenantFilter(stateObj.products),
+    suppliers: tenantFilter(stateObj.suppliers),
+    purchaseOrders: tenantFilter(stateObj.purchaseOrders),
+    invoices: tenantFilter(stateObj.invoices),
+    returns: tenantFilter(stateObj.returns),
+    refundApplications: tenantFilter(stateObj.refundApplications),
+    damagedReports: tenantFilter(stateObj.damagedReports),
+    stockLedger: tenantFilter(stateObj.stockLedger),
+    approvalRequests: tenantFilter(stateObj.approvalRequests),
+    riskAlerts: tenantFilter(stateObj.riskAlerts),
+    auditEvents: tenantFilter(stateObj.auditEvents),
+    syncOutbox: tenantFilter(stateObj.syncOutbox),
+    sequenceCounters: scopedSeq,
   };
 }
 
@@ -244,31 +409,56 @@ function mergeArrayByKey(primaryList, secondaryList, keyField = 'id', preferRevi
   });
 }
 
-function mergeScopedState(diskState, incomingState, scope) {
+function mergeTenantPartition(diskArr, incomingArr, authorizedTenantId) {
+  const disk = Array.isArray(diskArr) ? diskArr : [];
+  const inc = Array.isArray(incomingArr) ? incomingArr : [];
+  if (!authorizedTenantId) return inc;
+  const untouchedOtherTenants = disk.filter((item) => item && item.tenantId !== authorizedTenantId);
+  const authorizedIncoming = inc.filter((item) => item && item.tenantId === authorizedTenantId);
+  return [...authorizedIncoming, ...untouchedOtherTenants];
+}
+
+function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = null) {
   if (!diskState || !Array.isArray(diskState.tenants) || !Array.isArray(diskState.products)) {
     return incomingState;
   }
 
-  const mergedAuditEvents = mergeArrayByKey(incomingState.auditEvents, diskState.auditEvents, 'id');
-  const mergedRiskAlerts = mergeArrayByKey(incomingState.riskAlerts, diskState.riskAlerts, 'id', true);
+  const filterInc = (arr) =>
+    authorizedTenantId
+      ? (Array.isArray(arr) ? arr : []).filter((item) => item && item.tenantId === authorizedTenantId)
+      : Array.isArray(arr)
+        ? arr
+        : [];
+
+  const mergedAuditEvents = mergeArrayByKey(
+    scope === 'retail' ? filterInc(incomingState.auditEvents) : diskState.auditEvents,
+    diskState.auditEvents,
+    'id',
+  );
+  const mergedRiskAlerts = mergeArrayByKey(
+    scope === 'retail' ? filterInc(incomingState.riskAlerts) : diskState.riskAlerts,
+    diskState.riskAlerts,
+    'id',
+    true,
+  );
   const mergedDamaged = mergeArrayByKey(
-    incomingState.damagedReports,
+    scope === 'retail' ? filterInc(incomingState.damagedReports) : diskState.damagedReports,
     diskState.damagedReports,
     'id',
   );
   const mergedInvoices = mergeArrayByKey(
-    scope === 'retail' ? incomingState.invoices : diskState.invoices,
-    scope === 'retail' ? diskState.invoices : incomingState.invoices,
+    scope === 'retail' ? filterInc(incomingState.invoices) : diskState.invoices,
+    diskState.invoices,
     'id',
   );
   const mergedReturns = mergeArrayByKey(
-    scope === 'retail' ? incomingState.returns : diskState.returns,
-    scope === 'retail' ? diskState.returns : incomingState.returns,
+    scope === 'retail' ? filterInc(incomingState.returns) : diskState.returns,
+    diskState.returns,
     'id',
   );
   const mergedRefundApps = mergeArrayByKey(
-    scope === 'retail' ? incomingState.refundApplications : diskState.refundApplications,
-    scope === 'retail' ? diskState.refundApplications : incomingState.refundApplications,
+    scope === 'retail' ? filterInc(incomingState.refundApplications) : diskState.refundApplications,
+    diskState.refundApplications,
     'id',
   );
 
@@ -280,12 +470,61 @@ function mergeScopedState(diskState, incomingState, scope) {
         mergedSeq[key] = incSeq[key];
       }
     }
+
+    const diskAdmin = diskState.platformAdmin;
+    const incAdmin = incomingState.platformAdmin;
+    const mergedAdmin = incAdmin
+      ? {
+          ...incAdmin,
+          password:
+            !incAdmin.password || isPlaceholderSecret(incAdmin.password)
+              ? diskAdmin?.password || ''
+              : incAdmin.password,
+        }
+      : diskAdmin;
+
+    const diskTenantMap = new Map((diskState.tenants || []).map((t) => [t.id, t]));
+    const mergedTenants = (Array.isArray(incomingState.tenants)
+      ? incomingState.tenants
+      : diskState.tenants
+    ).map((t) => {
+      const prevT = diskTenantMap.get(t.id);
+      const pin =
+        !t.managerApprovalPin || isPlaceholderSecret(t.managerApprovalPin)
+          ? prevT?.managerApprovalPin || hashSecretNode('0000')
+          : t.managerApprovalPin;
+      return { ...t, managerApprovalPin: pin };
+    });
+
+    const diskEmpMap = new Map((diskState.employees || []).map((e) => [e.id, e]));
+    const mergedEmployees = (Array.isArray(incomingState.employees)
+      ? incomingState.employees
+      : diskState.employees
+    ).map((e) => {
+      const prevE = diskEmpMap.get(e.id);
+      const cleaned = { ...e };
+      delete cleaned.hasPassword;
+      delete cleaned.hasShiftPin;
+      const password = !e.email
+        ? undefined
+        : e.password && !isPlaceholderSecret(e.password)
+          ? e.password
+          : prevE?.password;
+      const shiftPin =
+        e.shiftPin && !isPlaceholderSecret(e.shiftPin) ? e.shiftPin : prevE?.shiftPin;
+      return {
+        ...cleaned,
+        password,
+        shiftPin,
+      };
+    });
+
     return {
       ...diskState,
-      platformAdmin: incomingState.platformAdmin ?? diskState.platformAdmin,
-      tenants: Array.isArray(incomingState.tenants) ? incomingState.tenants : diskState.tenants,
+      platformAdmin: mergedAdmin,
+      tenants: mergedTenants,
       branches: Array.isArray(incomingState.branches) ? incomingState.branches : diskState.branches,
-      employees: Array.isArray(incomingState.employees) ? incomingState.employees : diskState.employees,
+      employees: mergedEmployees,
       invoices: mergedInvoices,
       returns: mergedReturns,
       refundApplications: mergedRefundApps,
@@ -296,27 +535,77 @@ function mergeScopedState(diskState, incomingState, scope) {
     };
   }
 
-  // scope === 'retail': preserve Admin's latest store/branch/employee directory on disk
+  // scope === 'retail': enforce strict tenant partition & protect admin/credential directory
   const hasDiskDirectory = Array.isArray(diskState.tenants) && diskState.tenants.length > 0;
+  const targetTenantId =
+    authorizedTenantId ||
+    incomingState.activeTenantId ||
+    diskState.activeTenantId ||
+    '';
+  const tenantBranchIds = new Set(
+    (diskState.branches || []).filter((b) => b.tenantId === targetTenantId).map((b) => b.id),
+  );
+  const nextSeq = { ...(diskState.sequenceCounters || {}) };
+  if (incomingState.sequenceCounters && typeof incomingState.sequenceCounters === 'object') {
+    for (const [bId, val] of Object.entries(incomingState.sequenceCounters)) {
+      if ((!targetTenantId || tenantBranchIds.has(bId)) && typeof val === 'number') {
+        nextSeq[bId] = val;
+      }
+    }
+  }
+
   return {
-    ...incomingState,
-    platformAdmin: diskState.platformAdmin ?? incomingState.platformAdmin,
+    ...diskState,
+    networkMode: incomingState.networkMode || diskState.networkMode,
+    activeTenantId: targetTenantId || diskState.activeTenantId,
+    activeBranchId: incomingState.activeBranchId || diskState.activeBranchId,
+    activeCounterId: incomingState.activeCounterId || diskState.activeCounterId,
+    activeEmployeeId: incomingState.activeEmployeeId || diskState.activeEmployeeId,
+    activeRole: incomingState.activeRole || diskState.activeRole,
+    platformAdmin: diskState.platformAdmin,
     tenants: hasDiskDirectory ? diskState.tenants : incomingState.tenants,
     branches: hasDiskDirectory ? diskState.branches : incomingState.branches,
     employees: hasDiskDirectory ? diskState.employees : incomingState.employees,
+    products: mergeTenantPartition(diskState.products, incomingState.products, targetTenantId),
+    suppliers: mergeTenantPartition(diskState.suppliers, incomingState.suppliers, targetTenantId),
+    purchaseOrders: mergeTenantPartition(
+      diskState.purchaseOrders,
+      incomingState.purchaseOrders,
+      targetTenantId,
+    ),
+    stockLedger: mergeTenantPartition(
+      diskState.stockLedger,
+      incomingState.stockLedger,
+      targetTenantId,
+    ),
+    approvalRequests: mergeTenantPartition(
+      diskState.approvalRequests,
+      incomingState.approvalRequests,
+      targetTenantId,
+    ),
+    syncOutbox: mergeTenantPartition(
+      diskState.syncOutbox,
+      incomingState.syncOutbox,
+      targetTenantId,
+    ),
     invoices: mergedInvoices,
     returns: mergedReturns,
     refundApplications: mergedRefundApps,
     riskAlerts: mergedRiskAlerts,
     auditEvents: mergedAuditEvents,
     damagedReports: mergedDamaged,
+    sequenceCounters: nextSeq,
   };
 }
 
-function computeSnapshotMetrics(stateObj) {
-  const invoices = Array.isArray(stateObj?.invoices) ? stateObj.invoices : [];
-  const riskAlerts = Array.isArray(stateObj?.riskAlerts) ? stateObj.riskAlerts : [];
-  const auditEvents = Array.isArray(stateObj?.auditEvents) ? stateObj.auditEvents : [];
+function computeSnapshotMetrics(stateObj, tenantId = null) {
+  const filterByTenant = (arr) => {
+    const list = Array.isArray(arr) ? arr : [];
+    return tenantId ? list.filter((item) => item && item.tenantId === tenantId) : list;
+  };
+  const invoices = filterByTenant(stateObj?.invoices);
+  const riskAlerts = filterByTenant(stateObj?.riskAlerts);
+  const auditEvents = filterByTenant(stateObj?.auditEvents);
   const totalRevenuePaise = invoices.reduce((sum, inv) => sum + (Number(inv?.grandTotalPaise) || 0), 0);
   const deletionsCount =
     riskAlerts.filter((a) => a?.category === 'DELETION_REPORTED').length +
@@ -325,7 +614,7 @@ function computeSnapshotMetrics(stateObj) {
   return {
     billsCount: invoices.length,
     totalRevenuePaise,
-    storesCount: Array.isArray(stateObj?.tenants) ? stateObj.tenants.length : 0,
+    storesCount: tenantId ? 1 : Array.isArray(stateObj?.tenants) ? stateObj.tenants.length : 0,
     deletionsCount,
   };
 }
@@ -395,7 +684,7 @@ function createManualBackupSnapshot(storeFilePath, stateObj) {
   };
 }
 
-function readDirectoryBackups(dirPath, kind) {
+function readDirectoryBackups(dirPath, kind, tenantId = null) {
   try {
     if (!fs.existsSync(dirPath)) return [];
     const entries = fs.readdirSync(dirPath).filter((f) => f.endsWith('.json'));
@@ -406,7 +695,9 @@ function readDirectoryBackups(dirPath, kind) {
         const stat = fs.statSync(fullPath);
         const raw = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
         const wrappedState = raw && raw.state && Array.isArray(raw.state.tenants) ? raw.state : raw;
-        const metrics = raw?.metrics || computeSnapshotMetrics(wrappedState);
+        const metrics = tenantId
+          ? computeSnapshotMetrics(wrappedState, tenantId)
+          : raw?.metrics || computeSnapshotMetrics(wrappedState);
         metas.push({
           fileName,
           kind,
@@ -428,32 +719,52 @@ function readDirectoryBackups(dirPath, kind) {
   }
 }
 
-function listBackupCatalog(storeFilePath) {
+function listBackupCatalog(storeFilePath, tenantId = null) {
   const { dailyDir, manualDir } = getBackupDirs(storeFilePath);
   return {
     dailyDir,
     manualDir,
-    daily: readDirectoryBackups(dailyDir, 'daily'),
-    manual: readDirectoryBackups(manualDir, 'manual'),
+    daily: readDirectoryBackups(dailyDir, 'daily', tenantId),
+    manual: readDirectoryBackups(manualDir, 'manual', tenantId),
   };
 }
 
-function readBackupSnapshot(storeFilePath, kind, fileName) {
+function readBackupSnapshot(storeFilePath, kind, fileName, tenantId = null) {
   const safeName = path.basename(String(fileName || ''));
   if (!safeName.endsWith('.json')) return null;
   const { dailyDir, manualDir } = getBackupDirs(storeFilePath);
   const baseDir = kind === 'manual' ? manualDir : dailyDir;
   const target = path.join(baseDir, safeName);
   if (!fs.existsSync(target)) return null;
-  return fs.readFileSync(target, 'utf8');
+  const rawText = fs.readFileSync(target, 'utf8');
+  if (!tenantId) return rawText;
+  try {
+    const parsed = JSON.parse(rawText);
+    const wrappedState = parsed?.state && Array.isArray(parsed.state.tenants) ? parsed.state : parsed;
+    const sanitizedState = sanitizeStateForTenant(wrappedState, tenantId);
+    const metrics = computeSnapshotMetrics(wrappedState, tenantId);
+    return JSON.stringify(
+      {
+        backupKind: parsed?.backupKind || kind,
+        dateLabel: parsed?.dateLabel || safeName.slice(0, 10),
+        createdAt: parsed?.createdAt || new Date().toISOString(),
+        metrics,
+        state: sanitizedState,
+      },
+      null,
+      2,
+    );
+  } catch {
+    return null;
+  }
 }
 
-function writeStoreScopedAtomic(filePath, incomingState, scope = 'retail') {
+function writeStoreScopedAtomic(filePath, incomingState, scope = 'retail', authorizedTenantId = null) {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
   const diskState = readStoreSafe(filePath);
-  const mergedState = mergeScopedState(diskState, incomingState, scope);
+  const mergedState = mergeScopedState(diskState, incomingState, scope, authorizedTenantId);
   const finalState = migrateStateSecretsNode(mergedState);
 
   writeJsonAtomic(filePath, finalState, true);
@@ -465,12 +776,31 @@ function writeStoreScopedAtomic(filePath, incomingState, scope = 'retail') {
   return finalState;
 }
 
-function registerDesktopBackupIpc({ ipcMain, dialog, getWindow, getStoreFilePath }) {
+function registerDesktopBackupIpc({
+  ipcMain,
+  dialog,
+  getWindow,
+  getStoreFilePath,
+  authorizeRetailToken,
+}) {
+  const resolveSession = (token) => {
+    if (typeof authorizeRetailToken !== 'function') return { ok: true, session: { tenantId: null } };
+    return authorizeRetailToken(token);
+  };
+
   ipcMain.removeHandler('nexbill:export-backup');
-  ipcMain.handle('nexbill:export-backup', async (_event, stateObj) => {
+  ipcMain.handle('nexbill:export-backup', async (_event, stateObj, token) => {
+    const auth = resolveSession(token);
+    if (!auth.ok) return { ok: false, error: auth.error || 'Authentication required.' };
+    const tenantId = auth.session?.tenantId || null;
     const targetWin = getWindow();
     const storePath = getStoreFilePath();
-    const meta = createManualBackupSnapshot(storePath, stateObj);
+    const diskState = readStoreSafe(storePath);
+    const sourceState = diskState || stateObj;
+    const meta = createManualBackupSnapshot(storePath, sourceState);
+    const exportPayload = tenantId
+      ? sanitizeStateForTenant(sourceState, tenantId)
+      : sanitizeStateForScope(sourceState, 'retail');
     const today = getLocalDateKey();
     const res = await dialog.showSaveDialog(targetWin, {
       title: 'Export NexBill Store Backup',
@@ -480,12 +810,15 @@ function registerDesktopBackupIpc({ ipcMain, dialog, getWindow, getStoreFilePath
     if (res.canceled || !res.filePath) {
       return { canceled: true, meta };
     }
-    fs.writeFileSync(res.filePath, JSON.stringify(stateObj, null, 2), 'utf8');
+    fs.writeFileSync(res.filePath, JSON.stringify(exportPayload, null, 2), 'utf8');
     return { ok: true, filePath: res.filePath, meta };
   });
 
   ipcMain.removeHandler('nexbill:import-backup');
-  ipcMain.handle('nexbill:import-backup', async () => {
+  ipcMain.handle('nexbill:import-backup', async (_event, token) => {
+    const auth = resolveSession(token);
+    if (!auth.ok) return { ok: false, error: auth.error || 'Authentication required.' };
+    const tenantId = auth.session?.tenantId || null;
     const targetWin = getWindow();
     const res = await dialog.showOpenDialog(targetWin, {
       title: 'Restore NexBill Store Backup',
@@ -495,34 +828,47 @@ function registerDesktopBackupIpc({ ipcMain, dialog, getWindow, getStoreFilePath
     if (res.canceled || !res.filePaths.length) return { canceled: true };
     const raw = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
     const restoredState = raw && raw.state && Array.isArray(raw.state.tenants) ? raw.state : raw;
-    return { ok: true, data: restoredState };
+    const scopedState = tenantId
+      ? sanitizeStateForTenant(restoredState, tenantId)
+      : restoredState;
+    return { ok: true, data: scopedState };
   });
 
   ipcMain.removeHandler('nexbill:list-backups');
-  ipcMain.handle('nexbill:list-backups', async () => {
+  ipcMain.handle('nexbill:list-backups', async (_event, token) => {
+    const auth = resolveSession(token);
+    if (!auth.ok) return { ok: false, error: auth.error || 'Authentication required.' };
+    const tenantId = auth.session?.tenantId || null;
     const fp = getStoreFilePath();
     const current = readStoreSafe(fp);
     if (current) ensureDailyBackup(fp, current, false);
-    return { ok: true, ...listBackupCatalog(fp) };
+    return { ok: true, ...listBackupCatalog(fp, tenantId) };
   });
 
   ipcMain.removeHandler('nexbill:create-backup');
-  ipcMain.handle('nexbill:create-backup', async (_event, kind, stateObj) => {
+  ipcMain.handle('nexbill:create-backup', async (_event, kind, stateObj, token) => {
+    const auth = resolveSession(token);
+    if (!auth.ok) return { ok: false, error: auth.error || 'Authentication required.' };
+    const tenantId = auth.session?.tenantId || null;
     const fp = getStoreFilePath();
+    const diskState = readStoreSafe(fp);
     const resolvedState =
-      stateObj && Array.isArray(stateObj.tenants) ? stateObj : readStoreSafe(fp);
+      diskState || (stateObj && Array.isArray(stateObj.tenants) ? stateObj : null);
     if (!resolvedState) return { ok: false, error: 'Store data is empty.' };
     const meta =
       kind === 'daily'
         ? ensureDailyBackup(fp, resolvedState, true)
         : createManualBackupSnapshot(fp, resolvedState);
-    return { ok: true, meta, catalog: listBackupCatalog(fp) };
+    return { ok: true, meta, catalog: listBackupCatalog(fp, tenantId) };
   });
 
   ipcMain.removeHandler('nexbill:download-backup-file');
-  ipcMain.handle('nexbill:download-backup-file', async (_event, kind, fileName) => {
+  ipcMain.handle('nexbill:download-backup-file', async (_event, kind, fileName, token) => {
+    const auth = resolveSession(token);
+    if (!auth.ok) return { ok: false, error: auth.error || 'Authentication required.' };
+    const tenantId = auth.session?.tenantId || null;
     const fp = getStoreFilePath();
-    const rawJson = readBackupSnapshot(fp, kind, fileName);
+    const rawJson = readBackupSnapshot(fp, kind, fileName, tenantId);
     if (!rawJson) return { ok: false, error: 'Backup file not found.' };
     const targetWin = getWindow();
     const res = await dialog.showSaveDialog(targetWin, {
@@ -547,6 +893,11 @@ module.exports = {
   readBackupSnapshot,
   registerDesktopBackupIpc,
   hashSecretNode,
+  verifySecretNode,
+  isHashedSecretNode,
+  isStrongSecretNode,
+  isPlaceholderSecret,
   migrateStateSecretsNode,
   sanitizeStateForScope,
+  sanitizeStateForTenant,
 };

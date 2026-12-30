@@ -1,3 +1,4 @@
+import { getAuthHeaders, getAuthToken } from './authClient';
 import type { Product } from './types';
 
 interface Palette {
@@ -357,12 +358,15 @@ export async function fetchRealProductPhoto(opts: {
 
   if (typeof window !== 'undefined' && window.nexbillDesktop?.findProductPhoto) {
     try {
-      const res = await window.nexbillDesktop.findProductPhoto({
-        name: cleanName,
-        category: opts.category,
-        barcode: cleanBarcode,
-        variant,
-      });
+      const res = await window.nexbillDesktop.findProductPhoto(
+        {
+          name: cleanName,
+          category: opts.category,
+          barcode: cleanBarcode,
+          variant,
+        },
+        getAuthToken('retail'),
+      );
       if (res?.ok && res.imageUrl) {
         return { imageUrl: res.imageUrl, suggestedName: res.suggestedName };
       }
@@ -390,7 +394,10 @@ export async function fetchRealProductPhoto(opts: {
 
     for (const endpoint of candidates) {
       try {
-        const res = await fetch(endpoint, { cache: 'no-store' });
+        const res = await fetch(endpoint, {
+          cache: 'no-store',
+          headers: { ...getAuthHeaders('retail') },
+        });
         if (!res.ok) continue;
         const data = (await res.json()) as {
           ok?: boolean;

@@ -6,8 +6,18 @@ const {
   readStoreSafe,
   writeStoreScopedAtomic,
   ensureDailyBackup,
+  migrateStateSecretsNode,
+  sanitizeStateForTenant,
   registerDesktopBackupIpc,
 } = require('../server/store-persistence.cjs');
+const {
+  loadOrCreateServerSecret,
+  verifySessionToken,
+  revokeSessionToken,
+  authenticateRetailRequest,
+  verifyManagerPinRequest,
+  getPublicLoginDirectory,
+} = require('../server/auth-session.cjs');
 const {
   getSupabaseEnvConfig,
   pullSupabaseSnapshot,
@@ -30,15 +40,23 @@ function getSharedStoreFilePath() {
   return sharedFile;
 }
 
+const serverSecret = loadOrCreateServerSecret(resolveSharedStorePath(app.getPath('appData')));
+let activeDesktopToken = '';
+
 function readStoreSync() {
   return readStoreSafe(getSharedStoreFilePath());
 }
 
-function writeStoreAtomic(stateObj, scope = 'retail') {
-  return writeStoreScopedAtomic(getSharedStoreFilePath(), stateObj, scope);
+function writeStoreAtomic(stateObj, scope = 'retail', authorizedTenantId = null) {
+  return writeStoreScopedAtomic(getSharedStoreFilePath(), stateObj, scope, authorizedTenantId);
 }
 
 let mainWindow = null;
+
+function authorizeRetailToken(token) {
+  const diskState = readStoreSync();
+  return verifySessionToken(serverSecret, token, 'retail', diskState);
+}
 
 function createRetailMainWindow() {
   const iconPng = path.join(__dirname, '..', 'build', 'icon.png');
@@ -67,37 +85,44 @@ function createRetailMainWindow() {
   const devUrl = process.env.NEXBILL_DEV_URL;
   const distHtml = path.join(__dirname, '..', 'dist', 'index.html');
 
-  const syncFromSupabaseSafe = async () => {
+  const syncFromSupabaseSafe = async (token = '') => {
     try {
       const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
-      if (!sbCfg) return readStoreSync();
-      const remote = await Promise.race([
-        pullSupabaseSnapshot(sbCfg),
-        new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
-      ]);
-      const local = readStoreSync();
-      if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
-        writeStoreAtomic(remote.state, 'admin');
-        if (
-          !local ||
-          !local.tenants?.length ||
-          (remote.state.products?.length || 0) >= (local.products?.length || 0) &&
-            ((remote.state.products?.length || 0) > (local.products?.length || 0) ||
-              (remote.state.invoices?.length || 0) > (local.invoices?.length || 0) ||
-              (remote.state.stockLedger?.length || 0) > (local.stockLedger?.length || 0))
-        ) {
-          writeStoreAtomic(remote.state, 'retail');
+      if (sbCfg) {
+        const remote = await Promise.race([
+          pullSupabaseSnapshot(sbCfg),
+          new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+        ]);
+        const local = readStoreSync();
+        if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
+          const secured = migrateStateSecretsNode(remote.state);
+          writeStoreAtomic(secured, 'admin');
+          if (
+            !local ||
+            !local.tenants?.length ||
+            ((remote.state.products?.length || 0) >= (local.products?.length || 0) &&
+              ((remote.state.products?.length || 0) > (local.products?.length || 0) ||
+                (remote.state.invoices?.length || 0) > (local.invoices?.length || 0) ||
+                (remote.state.stockLedger?.length || 0) > (local.stockLedger?.length || 0)))
+          ) {
+            writeStoreAtomic(secured, 'retail');
+          }
         }
-        const merged = readStoreSync();
-        if (merged && mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('nexbill:state-updated', merged);
-        }
-        return merged;
       }
-      return local;
     } catch {
-      return readStoreSync();
+      // fall through cleanly when offline
     }
+
+    const latest = readStoreSync();
+    const check = authorizeRetailToken(token || activeDesktopToken);
+    if (check.ok && latest) {
+      const sanitized = sanitizeStateForTenant(latest, check.session.tenantId, check.session);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('nexbill:state-updated', sanitized);
+      }
+      return sanitized;
+    }
+    return null;
   };
 
   const reloadDesktopWindowNow = () => {
@@ -125,9 +150,14 @@ function createRetailMainWindow() {
   });
 
   const pushLatestToWindow = () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      const latest = readStoreSync();
-      if (latest) mainWindow.webContents.send('nexbill:state-updated', latest);
+    if (!mainWindow || mainWindow.isDestroyed() || !activeDesktopToken) return;
+    const latest = readStoreSync();
+    const check = verifySessionToken(serverSecret, activeDesktopToken, 'retail', latest);
+    if (check.ok && latest) {
+      mainWindow.webContents.send(
+        'nexbill:state-updated',
+        sanitizeStateForTenant(latest, check.session.tenantId, check.session),
+      );
     }
   };
 
@@ -147,7 +177,7 @@ function createRetailMainWindow() {
   }
 
   ipcMain.removeHandler('nexbill:sync-cloud');
-  ipcMain.handle('nexbill:sync-cloud', async () => syncFromSupabaseSafe());
+  ipcMain.handle('nexbill:sync-cloud', async (_event, token) => syncFromSupabaseSafe(token));
 
   ipcMain.removeHandler('nexbill:reload-app');
   ipcMain.handle('nexbill:reload-app', async () => {
@@ -156,9 +186,11 @@ function createRetailMainWindow() {
   });
 
   ipcMain.removeHandler('nexbill:find-product-photo');
-  ipcMain.handle('nexbill:find-product-photo', async (_event, opts) =>
-    lookupRealProductPhoto(opts || {}),
-  );
+  ipcMain.handle('nexbill:find-product-photo', async (_event, opts, token) => {
+    const check = authorizeRetailToken(token || activeDesktopToken);
+    if (!check.ok) return { ok: false, error: 'Authentication required.' };
+    return lookupRealProductPhoto(opts || {});
+  });
 
   mainWindow.on('closed', () => {
     fs.unwatchFile(storeFile);
@@ -173,18 +205,86 @@ function createRetailMainWindow() {
   }
 }
 
-ipcMain.on('nexbill:load-state-sync', (event) => {
-  event.returnValue = readStoreSync();
+ipcMain.handle('nexbill:auth-directory', async (_event, scope) => {
+  const disk = readStoreSync();
+  return { ok: true, ...getPublicLoginDirectory(disk, scope === 'admin') };
 });
 
-ipcMain.handle('nexbill:save-state', async (_event, stateObj, scope) => {
+ipcMain.handle('nexbill:auth-login', async (_event, payload) => {
+  const disk = readStoreSync();
+  const res = authenticateRetailRequest(disk, payload || {}, 'desktop-local', serverSecret);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  activeDesktopToken = res.token;
+  if (res.upgradedState) {
+    const saved = writeStoreAtomic(res.upgradedState, 'admin');
+    const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
+    if (sbCfg) void pushSupabaseSnapshot(sbCfg, saved);
+  }
+  return {
+    ok: true,
+    token: res.token,
+    session: res.session,
+    state: res.sanitizedState,
+  };
+});
+
+ipcMain.handle('nexbill:auth-verify-session', async (_event, token, expectedScope) => {
+  const disk = readStoreSync();
+  const check = verifySessionToken(serverSecret, token, expectedScope || 'retail', disk);
+  if (!check.ok) {
+    if (token === activeDesktopToken) activeDesktopToken = '';
+    return { ok: false, error: check.error };
+  }
+  activeDesktopToken = token;
+  return {
+    ok: true,
+    session: check.session,
+    state: sanitizeStateForTenant(disk, check.session.tenantId, check.session),
+  };
+});
+
+ipcMain.handle('nexbill:auth-logout', async (_event, token) => {
+  if (token) revokeSessionToken(serverSecret, token);
+  activeDesktopToken = '';
+  return { ok: true };
+});
+
+ipcMain.handle('nexbill:verify-manager-pin', async (_event, token, pin) => {
+  const check = authorizeRetailToken(token || activeDesktopToken);
+  if (!check.ok) return { ok: false, error: check.error };
+  const disk = readStoreSync();
+  return verifyManagerPinRequest(disk, check.session.tenantId, pin, 'desktop-local');
+});
+
+ipcMain.on('nexbill:load-state-sync', (event, token) => {
+  const check = authorizeRetailToken(token || activeDesktopToken);
+  if (!check.ok) {
+    event.returnValue = null;
+    return;
+  }
+  const disk = readStoreSync();
+  event.returnValue = disk
+    ? sanitizeStateForTenant(disk, check.session.tenantId, check.session)
+    : null;
+});
+
+ipcMain.handle('nexbill:save-state', async (_event, stateObj, _scope, token) => {
+  const check = authorizeRetailToken(token || activeDesktopToken);
+  if (!check.ok) {
+    return { ok: false, error: check.error || 'Authentication required.' };
+  }
   try {
-    const saved = writeStoreAtomic(stateObj, scope === 'admin' ? 'admin' : 'retail');
+    const saved = writeStoreAtomic(stateObj, 'retail', check.session.tenantId);
     const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
     if (sbCfg) {
       void pushSupabaseSnapshot(sbCfg, saved);
     }
-    return { ok: true, state: saved };
+    return {
+      ok: true,
+      state: sanitizeStateForTenant(saved, check.session.tenantId, check.session),
+    };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Write failed' };
   }
@@ -194,7 +294,7 @@ ipcMain.handle('nexbill:get-app-info', async () => ({
   isDesktopApp: true,
   appVersion: app.getVersion(),
   platform: process.platform,
-  dataPath: getSharedStoreFilePath(),
+  dataPath: '',
 }));
 
 registerDesktopBackupIpc({
@@ -202,6 +302,7 @@ registerDesktopBackupIpc({
   dialog,
   getWindow: () => mainWindow,
   getStoreFilePath: getSharedStoreFilePath,
+  authorizeRetailToken: (token) => authorizeRetailToken(token || activeDesktopToken),
 });
 
 ipcMain.handle('nexbill:print-receipt', async (_event, receiptHtml) => {
@@ -262,8 +363,8 @@ ipcMain.handle('nexbill:save-pdf', async (_event, htmlContent, defaultFileName) 
     });
     const targetWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
     const saveRes = await dialog.showSaveDialog(targetWin, {
-      title: 'Save Stock Activity PDF Backup',
-      defaultPath: defaultFileName || 'NexBill-Stock-Activity.pdf',
+      title: 'Save PDF Backup',
+      defaultPath: defaultFileName || 'NexBill-Backup.pdf',
       filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
     });
     if (saveRes.canceled || !saveRes.filePath) {
@@ -286,7 +387,10 @@ ipcMain.handle('nexbill:save-pdf', async (_event, htmlContent, defaultFileName) 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   const initialLocal = readStoreSync();
-  if (initialLocal) ensureDailyBackup(getSharedStoreFilePath(), initialLocal, false);
+  if (initialLocal) {
+    const secured = migrateStateSecretsNode(initialLocal);
+    ensureDailyBackup(getSharedStoreFilePath(), secured, false);
+  }
   const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
   if (sbCfg) {
     void pullSupabaseSnapshot(sbCfg).then((remote) => {
@@ -301,10 +405,15 @@ app.whenReady().then(() => {
           (remote.state.auditEvents?.length || 0) > (local.auditEvents?.length || 0) ||
           (remote.state.riskAlerts?.length || 0) > (local.riskAlerts?.length || 0));
       if (shouldHydrate) {
-        writeStoreAtomic(remote.state, 'admin');
-        const merged = writeStoreAtomic(remote.state, 'retail');
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('nexbill:state-updated', merged);
+        const secured = migrateStateSecretsNode(remote.state);
+        writeStoreAtomic(secured, 'admin');
+        const merged = writeStoreAtomic(secured, 'retail');
+        const check = authorizeRetailToken(activeDesktopToken);
+        if (check.ok && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(
+            'nexbill:state-updated',
+            sanitizeStateForTenant(merged, check.session.tenantId, check.session),
+          );
         }
       }
     });

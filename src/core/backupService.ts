@@ -1,10 +1,11 @@
+import { getAuthHeaders, getAuthToken } from './authClient';
 import type {
   BackupCatalogSummary,
   BackupSnapshotMeta,
   NexBillState,
 } from './types';
 
-const BROWSER_BACKUP_STORAGE_KEY = 'nexbill_browser_backups_v1';
+const BROWSER_BACKUP_STORAGE_KEY = 'nexbill_tenant_backups_v2';
 const API_BASE_CANDIDATES = ['http://127.0.0.1:4310', 'http://localhost:4310'];
 
 function getLocalDateKey(date = new Date()): string {
@@ -73,10 +74,23 @@ export function ensureBrowserDailyBackup(
   force = false,
 ): BackupSnapshotMeta | null {
   if (typeof window === 'undefined' || !state.tenants.length) return null;
+  const activeTid = state.activeTenantId || state.tenants[0]?.id || '';
+  const sanitizedState: NexBillState = {
+    ...state,
+    platformAdmin: null,
+    tenants: state.tenants
+      .filter((t) => t.id === activeTid)
+      .map((t) => ({ ...t, managerApprovalPin: '__SERVER_VERIFIED__' })),
+    employees: state.employees
+      .filter((e) => e.tenantId === activeTid)
+      .map((e) => ({ ...e, password: undefined, shiftPin: undefined })),
+    invoices: state.invoices.filter((i) => i.tenantId === activeTid),
+    products: state.products.filter((p) => p.tenantId === activeTid),
+  };
   const dateLabel = getLocalDateKey();
   const fileName = `nexbill-daily-${dateLabel}.json`;
   const existing = readBrowserStore();
-  const metrics = computeStateMetrics(state);
+  const metrics = computeStateMetrics(sanitizedState);
   const prevDaily = existing.find((e) => e.meta.fileName === fileName);
 
   if (
@@ -96,7 +110,7 @@ export function ensureBrowserDailyBackup(
       dateLabel,
       createdAt,
       metrics,
-      state,
+      state: sanitizedState,
     },
     null,
     2,
@@ -128,9 +142,11 @@ export function triggerFileDownload(fileName: string, content: string) {
 export async function fetchBackupCatalog(state: NexBillState): Promise<BackupCatalogSummary> {
   ensureBrowserDailyBackup(state, false);
 
+  const token = getAuthToken('retail');
+
   if (typeof window !== 'undefined' && window.nexbillDesktop?.listBackups) {
     try {
-      const desktopCatalog = await window.nexbillDesktop.listBackups();
+      const desktopCatalog = await window.nexbillDesktop.listBackups(token);
       if (desktopCatalog?.ok) {
         return {
           dailyDir: desktopCatalog.dailyDir,
@@ -146,7 +162,10 @@ export async function fetchBackupCatalog(state: NexBillState): Promise<BackupCat
 
   for (const base of API_BASE_CANDIDATES) {
     try {
-      const res = await fetch(`${base}/api/backups`, { cache: 'no-store' });
+      const res = await fetch(`${base}/api/backups`, {
+        cache: 'no-store',
+        headers: { ...getAuthHeaders('retail') },
+      });
       if (!res.ok) continue;
       const data = (await res.json()) as { ok?: boolean } & BackupCatalogSummary;
       if (data.ok) {
@@ -206,9 +225,11 @@ export async function createBackupNow(
     ]);
   }
 
+  const token = getAuthToken('retail');
+
   if (typeof window !== 'undefined' && window.nexbillDesktop) {
     if (kind === 'manual' && alsoDownloadManual && window.nexbillDesktop.exportBackup) {
-      const exp = await window.nexbillDesktop.exportBackup(state);
+      const exp = await window.nexbillDesktop.exportBackup(state, token);
       if (exp.ok) {
         return {
           ok: true,
@@ -217,7 +238,7 @@ export async function createBackupNow(
       }
     }
     if (window.nexbillDesktop.createBackupSnapshot) {
-      const created = await window.nexbillDesktop.createBackupSnapshot(kind, state);
+      const created = await window.nexbillDesktop.createBackupSnapshot(kind, state, token);
       if (created?.ok) {
         return {
           ok: true,
@@ -235,7 +256,7 @@ export async function createBackupNow(
     try {
       const res = await fetch(`${base}/api/backups/create`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders('retail') },
         body: JSON.stringify({ kind, state }),
       });
       if (!res.ok) continue;
@@ -244,6 +265,7 @@ export async function createBackupNow(
         if (kind === 'manual' && alsoDownloadManual && data.meta) {
           const dlRes = await fetch(
             `${base}/api/backups/download?kind=manual&file=${encodeURIComponent(data.meta.fileName)}`,
+            { headers: { ...getAuthHeaders('retail') } },
           );
           if (dlRes.ok) {
             const raw = await dlRes.text();
@@ -283,9 +305,10 @@ export async function downloadArchivedBackup(
   meta: BackupSnapshotMeta,
   fallbackState: NexBillState,
 ): Promise<boolean> {
+  const token = getAuthToken('retail');
   if (typeof window !== 'undefined' && window.nexbillDesktop?.downloadBackupFile) {
     try {
-      const res = await window.nexbillDesktop.downloadBackupFile(meta.kind, meta.fileName);
+      const res = await window.nexbillDesktop.downloadBackupFile(meta.kind, meta.fileName, token);
       if (res?.ok) return true;
       if (res?.canceled) return false;
     } catch {
@@ -297,6 +320,7 @@ export async function downloadArchivedBackup(
     try {
       const res = await fetch(
         `${base}/api/backups/download?kind=${encodeURIComponent(meta.kind)}&file=${encodeURIComponent(meta.fileName)}`,
+        { headers: { ...getAuthHeaders('retail') } },
       );
       if (res.ok) {
         const raw = await res.text();
@@ -329,7 +353,7 @@ export async function loadArchivedBackupState(
     try {
       const res = await fetch(
         `${base}/api/backups/download?kind=${encodeURIComponent(meta.kind)}&file=${encodeURIComponent(meta.fileName)}`,
-        { cache: 'no-store' },
+        { cache: 'no-store', headers: { ...getAuthHeaders('retail') } },
       );
       if (res.ok) {
         const raw = await res.text();

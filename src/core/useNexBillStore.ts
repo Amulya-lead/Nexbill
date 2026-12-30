@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  clearAuthToken,
+  decodeTokenClaimsUnsafe,
+  getAuthHeaders,
+  getAuthToken,
+  purgeLegacyInsecureStorage,
+  readTenantOfflineCache,
+  verifySessionServerOrDesktop,
+  writeTenantOfflineCache,
+  type AuthDirectorySummary,
+  type ServerSessionMeta,
+} from './authClient';
 import { ensureBrowserDailyBackup } from './backupService';
 import { createEmptyNexBillState } from './seedData';
-import {
-  getEnvSupabaseConfig,
-  pullStateFromSupabase,
-  pushStateToSupabase,
-} from './supabaseSync';
 import type {
   BackupCatalogSummary,
   BackupSnapshotMeta,
@@ -18,10 +25,49 @@ export type StoreSyncScope = 'retail' | 'admin';
 export interface NexBillDesktopBridge {
   isDesktopApp: boolean;
   platform: string;
-  loadStateSync: () => NexBillState | null;
+  getAuthDirectory: (scope: StoreSyncScope) => Promise<AuthDirectorySummary>;
+  authLogin: (payload: {
+    mode: 'PORTAL' | 'POS';
+    email?: string;
+    password?: string;
+    branchId?: string;
+    counterId?: string;
+    shiftPin?: string;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    token?: string;
+    session?: ServerSessionMeta;
+    state?: NexBillState;
+  }>;
+  authAdminLogin: (payload: { email: string; password: string }) => Promise<{
+    ok: boolean;
+    error?: string;
+    token?: string;
+    session?: ServerSessionMeta;
+    state?: NexBillState;
+  }>;
+  authVerifySession: (
+    token: string,
+    expectedScope?: StoreSyncScope,
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    session?: ServerSessionMeta;
+    state?: NexBillState;
+  }>;
+  authLogout: (token: string) => Promise<{ ok: boolean }>;
+  verifyManagerPin: (token: string, pin: string) => Promise<{ ok: boolean; error?: string }>;
+  changeAdminPassword: (
+    token: string,
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<{ ok: boolean; token?: string; state?: NexBillState; error?: string }>;
+  loadStateSync: (token: string) => NexBillState | null;
   saveState: (
     state: NexBillState,
     scope?: StoreSyncScope,
+    token?: string,
   ) => Promise<{ ok: boolean; state?: NexBillState; error?: string }>;
   onStateUpdated?: (callback: (state: NexBillState) => void) => () => void;
   getAppInfo: () => Promise<{
@@ -32,30 +78,36 @@ export interface NexBillDesktopBridge {
   }>;
   exportBackup: (
     state: NexBillState,
+    token?: string,
   ) => Promise<{ ok?: boolean; canceled?: boolean; filePath?: string; meta?: BackupSnapshotMeta }>;
-  importBackup: () => Promise<{ ok?: boolean; canceled?: boolean; data?: NexBillState }>;
-  listBackups?: () => Promise<{ ok?: boolean } & BackupCatalogSummary>;
+  importBackup: (token?: string) => Promise<{ ok?: boolean; canceled?: boolean; data?: NexBillState }>;
+  listBackups?: (token?: string) => Promise<{ ok?: boolean } & BackupCatalogSummary>;
   createBackupSnapshot?: (
     kind: 'manual' | 'daily',
     state?: NexBillState,
+    token?: string,
   ) => Promise<{ ok?: boolean; meta?: BackupSnapshotMeta; catalog?: BackupCatalogSummary }>;
   downloadBackupFile?: (
     kind: 'manual' | 'daily',
     fileName: string,
+    token?: string,
   ) => Promise<{ ok?: boolean; canceled?: boolean; filePath?: string }>;
   printThermalReceipt: (receiptHtml: string) => Promise<{ ok: boolean; error?: string }>;
   saveHtmlAsPdf?: (
     html: string,
     defaultFileName?: string,
   ) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
-  syncCloudNow?: () => Promise<NexBillState | null>;
+  syncCloudNow?: (token?: string) => Promise<NexBillState | null>;
   reloadApp?: () => Promise<{ ok: boolean }>;
-  findProductPhoto?: (opts: {
-    name: string;
-    category?: string;
-    barcode?: string;
-    variant?: number;
-  }) => Promise<{ ok: boolean; imageUrl?: string; suggestedName?: string }>;
+  findProductPhoto?: (
+    opts: {
+      name: string;
+      category?: string;
+      barcode?: string;
+      variant?: number;
+    },
+    token?: string,
+  ) => Promise<{ ok: boolean; imageUrl?: string; suggestedName?: string }>;
 }
 
 declare global {
@@ -64,8 +116,7 @@ declare global {
   }
 }
 
-const STORAGE_KEY = 'nexbill_retail_os_state_v3';
-const CHANNEL_NAME = 'nexbill_local_store_gateway_sync_v3';
+const CHANNEL_NAME = 'nexbill_local_store_gateway_sync_v4';
 const STORE_API_PORT = 4310;
 
 function getStoreApiCandidates(): string[] {
@@ -103,49 +154,91 @@ function mergeIncomingState(current: NexBillState, incoming: NexBillState): NexB
     activeBranchId: stillHasActiveBranch ? current.activeBranchId : incoming.activeBranchId,
     activeEmployeeId: stillHasActiveEmp ? current.activeEmployeeId : incoming.activeEmployeeId,
     activeRole: stillHasActiveEmp ? current.activeRole : incoming.activeRole,
-    activeCounterId: current.activeCounterId,
+    activeCounterId: current.activeCounterId || incoming.activeCounterId,
   };
 }
 
-function loadInitialState(): NexBillState {
+function loadInitialAuthenticatedState(scope: StoreSyncScope): NexBillState {
   if (typeof window === 'undefined') return createEmptyNexBillState();
-  try {
-    if (window.nexbillDesktop) {
-      const desktopState = window.nexbillDesktop.loadStateSync();
-      if (isValidState(desktopState)) return desktopState;
-    }
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createEmptyNexBillState();
-    const parsed = JSON.parse(raw);
-    return isValidState(parsed) ? parsed : createEmptyNexBillState();
-  } catch {
+  purgeLegacyInsecureStorage();
+  const token = getAuthToken(scope);
+  if (!token) {
     return createEmptyNexBillState();
   }
+  try {
+    if (window.nexbillDesktop) {
+      const desktopState = window.nexbillDesktop.loadStateSync(token);
+      if (isValidState(desktopState)) return desktopState;
+    }
+    if (scope === 'retail') {
+      const claims = decodeTokenClaimsUnsafe(token);
+      if (claims && claims.exp > Date.now()) {
+        const cached = readTenantOfflineCache(claims.tenantId);
+        if (cached) return cached;
+      }
+    }
+  } catch {
+    // start clean
+  }
+  return createEmptyNexBillState();
 }
 
-export function useNexBillStore(scope: StoreSyncScope = 'retail') {
-  const [state, setState] = useState<NexBillState>(loadInitialState);
+export function useNexBillStore(
+  scope: StoreSyncScope = 'retail',
+  options?: { onSessionInvalidated?: () => void },
+) {
+  const [state, setState] = useState<NexBillState>(() => loadInitialAuthenticatedState(scope));
   const stateRef = useRef<NexBillState>(state);
   const serverVersionRef = useRef<number>(0);
+  const invalidatedCbRef = useRef(options?.onSessionInvalidated);
+  invalidatedCbRef.current = options?.onSessionInvalidated;
 
   stateRef.current = state;
+
+  const handleUnauthorized = useCallback(() => {
+    clearAuthToken(scope);
+    const clean = createEmptyNexBillState();
+    stateRef.current = clean;
+    setState(clean);
+    invalidatedCbRef.current?.();
+  }, [scope]);
+
+  const applyAuthenticatedState = useCallback(
+    (incoming: NexBillState) => {
+      stateRef.current = incoming;
+      setState(incoming);
+      if (scope === 'retail') {
+        writeTenantOfflineCache(incoming);
+        ensureBrowserDailyBackup(incoming, false);
+      }
+    },
+    [scope],
+  );
 
   const pushToStoreApi = useCallback(
     async (next: NexBillState) => {
       if (typeof window === 'undefined' || window.nexbillDesktop) {
         return;
       }
-      let pushedLocalApi = false;
+      const token = getAuthToken(scope);
+      if (!token) return;
+
       for (const url of getStoreApiCandidates()) {
         try {
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
             body: JSON.stringify({ state: next, scope }),
             keepalive: true,
           });
+          if (res.status === 401 || res.status === 403) {
+            handleUnauthorized();
+            return;
+          }
           if (res.ok) {
-            pushedLocalApi = true;
             const data = (await res.json()) as { version?: number; state?: unknown };
             if (typeof data.version === 'number') {
               serverVersionRef.current = data.version;
@@ -155,7 +248,7 @@ export function useNexBillStore(scope: StoreSyncScope = 'retail') {
               if (JSON.stringify(synced) !== JSON.stringify(stateRef.current)) {
                 stateRef.current = synced;
                 setState(synced);
-                window.localStorage.setItem(STORAGE_KEY, JSON.stringify(synced));
+                if (scope === 'retail') writeTenantOfflineCache(synced);
               }
             }
             break;
@@ -164,76 +257,75 @@ export function useNexBillStore(scope: StoreSyncScope = 'retail') {
           // Try next sync candidate endpoint
         }
       }
-
-      // If no local store API server is running (e.g. cloud-only browser), sync directly with Supabase
-      if (!pushedLocalApi) {
-        const sbConfig = getEnvSupabaseConfig();
-        if (sbConfig) {
-          const sbRes = await pushStateToSupabase(sbConfig, next, scope);
-          if (sbRes.ok && isValidState(sbRes.state)) {
-            const synced = mergeIncomingState(stateRef.current, sbRes.state);
-            if (JSON.stringify(synced) !== JSON.stringify(stateRef.current)) {
-              stateRef.current = synced;
-              setState(synced);
-              window.localStorage.setItem(STORAGE_KEY, JSON.stringify(synced));
-            }
-          }
-        }
-      }
     },
-    [scope],
+    [handleUnauthorized, scope],
   );
 
   const commitState = useCallback(
     (nextOrUpdater: NexBillState | ((prev: NexBillState) => NexBillState)) => {
+      const token = getAuthToken(scope);
+      if (!token) return;
+
       setState((prev) => {
         const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
         stateRef.current = next;
         try {
-          ensureBrowserDailyBackup(next, false);
+          if (scope === 'retail') {
+            ensureBrowserDailyBackup(next, false);
+            writeTenantOfflineCache(next);
+          }
           if (window.nexbillDesktop) {
-            void window.nexbillDesktop.saveState(next, scope).then((res) => {
+            void window.nexbillDesktop.saveState(next, scope, token).then((res) => {
               if (res?.ok && isValidState(res.state)) {
                 const synced = mergeIncomingState(stateRef.current, res.state);
                 if (JSON.stringify(synced) !== JSON.stringify(stateRef.current)) {
                   stateRef.current = synced;
                   setState(synced);
-                  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(synced));
+                  if (scope === 'retail') writeTenantOfflineCache(synced);
                 }
+              } else if (res && res.ok === false && res.error?.toLowerCase().includes('sign in')) {
+                handleUnauthorized();
               }
             });
           } else {
             void pushToStoreApi(next);
           }
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-          if ('BroadcastChannel' in window) {
-            const ch = new BroadcastChannel(CHANNEL_NAME);
-            ch.postMessage({ type: 'GATEWAY_STATE_SYNC', state: next });
-            ch.close();
+          if ('BroadcastChannel' in window && scope === 'retail') {
+            const activeTid = next.activeTenantId;
+            const channel = new BroadcastChannel(CHANNEL_NAME);
+            channel.postMessage({ type: 'GATEWAY_STATE_SYNC', tenantId: activeTid, state: next });
+            channel.close();
           }
         } catch {
-          // Ignore storage quota issues
+          // Ignore storage errors
         }
         return next;
       });
     },
-    [pushToStoreApi, scope],
+    [handleUnauthorized, pushToStoreApi, scope],
   );
 
   const refreshFromStoreApi = useCallback(
     async (force = true): Promise<NexBillState | null> => {
       if (typeof window === 'undefined') return stateRef.current;
+      const token = getAuthToken(scope);
+      if (!token) return null;
+
       if (window.nexbillDesktop) {
-        const localDesktop = window.nexbillDesktop.loadStateSync();
-        if (isValidState(localDesktop)) {
-          const mergedLocal = mergeIncomingState(stateRef.current, localDesktop);
+        const verified = await verifySessionServerOrDesktop(scope);
+        if (verified.unauthorized) {
+          handleUnauthorized();
+          return null;
+        }
+        if (verified.ok && verified.state && isValidState(verified.state)) {
+          const mergedLocal = mergeIncomingState(stateRef.current, verified.state);
           if (JSON.stringify(mergedLocal) !== JSON.stringify(stateRef.current)) {
             stateRef.current = mergedLocal;
             setState(mergedLocal);
           }
         }
         if (force && window.nexbillDesktop.syncCloudNow) {
-          const cloudSynced = await window.nexbillDesktop.syncCloudNow();
+          const cloudSynced = await window.nexbillDesktop.syncCloudNow(token);
           if (isValidState(cloudSynced)) {
             const mergedCloud = mergeIncomingState(stateRef.current, cloudSynced);
             if (JSON.stringify(mergedCloud) !== JSON.stringify(stateRef.current)) {
@@ -249,14 +341,21 @@ export function useNexBillStore(scope: StoreSyncScope = 'retail') {
       for (const url of getStoreApiCandidates()) {
         try {
           const targetUrl = force ? `${url}?sync=1` : url;
-          const res = await fetch(targetUrl, { cache: 'no-store' });
+          const res = await fetch(targetUrl, {
+            cache: 'no-store',
+            headers: { ...getAuthHeaders(scope) },
+          });
+          if (res.status === 401 || res.status === 403) {
+            handleUnauthorized();
+            return null;
+          }
           if (!res.ok) continue;
           const payload = (await res.json()) as { version?: number; state?: unknown };
           const incomingVersion = typeof payload.version === 'number' ? payload.version : 0;
           if (isValidState(payload.state)) {
             if (force || incomingVersion > serverVersionRef.current) {
               serverVersionRef.current = Math.max(serverVersionRef.current, incomingVersion);
-              window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload.state));
+              if (scope === 'retail') writeTenantOfflineCache(payload.state);
               const merged = mergeIncomingState(stateRef.current, payload.state);
               if (JSON.stringify(merged) !== JSON.stringify(stateRef.current)) {
                 stateRef.current = merged;
@@ -271,25 +370,9 @@ export function useNexBillStore(scope: StoreSyncScope = 'retail') {
         }
       }
 
-      const sbConfig = getEnvSupabaseConfig();
-      if (sbConfig) {
-        const remote = await pullStateFromSupabase(sbConfig);
-        if (remote && isValidState(remote.state)) {
-          if (force || remote.version > serverVersionRef.current) {
-            serverVersionRef.current = Math.max(serverVersionRef.current, remote.version);
-            window.localStorage.setItem(STORAGE_KEY, JSON.stringify(remote.state));
-            const merged = mergeIncomingState(stateRef.current, remote.state);
-            if (JSON.stringify(merged) !== JSON.stringify(stateRef.current)) {
-              stateRef.current = merged;
-              setState(merged);
-            }
-            return merged;
-          }
-        }
-      }
       return stateRef.current;
     },
-    [],
+    [handleUnauthorized, scope],
   );
 
   useEffect(() => {
@@ -297,6 +380,7 @@ export function useNexBillStore(scope: StoreSyncScope = 'retail') {
     let cleanupDesktop: (() => void) | undefined;
     if (window.nexbillDesktop?.onStateUpdated) {
       cleanupDesktop = window.nexbillDesktop.onStateUpdated((incoming) => {
+        if (!getAuthToken(scope)) return;
         if (isValidState(incoming)) {
           setState((current) => {
             const next = mergeIncomingState(current, incoming);
@@ -308,51 +392,53 @@ export function useNexBillStore(scope: StoreSyncScope = 'retail') {
     }
 
     let channel: BroadcastChannel | null = null;
-    if ('BroadcastChannel' in window) {
+    if ('BroadcastChannel' in window && scope === 'retail') {
       channel = new BroadcastChannel(CHANNEL_NAME);
       channel.onmessage = (event) => {
-        if (event.data?.type === 'GATEWAY_STATE_SYNC' && isValidState(event.data?.state)) {
+        const token = getAuthToken('retail');
+        const claims = decodeTokenClaimsUnsafe(token);
+        if (
+          token &&
+          claims?.tenantId &&
+          event.data?.type === 'GATEWAY_STATE_SYNC' &&
+          event.data?.tenantId === claims.tenantId &&
+          isValidState(event.data?.state)
+        ) {
           setState((current) => mergeIncomingState(current, event.data.state as NexBillState));
         }
       };
     }
 
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY && e.newValue) {
-        try {
-          const parsed = JSON.parse(e.newValue);
-          if (isValidState(parsed)) {
-            setState((current) => mergeIncomingState(current, parsed));
-          }
-        } catch {
-          // ignore
-        }
-      }
-    };
-    window.addEventListener('storage', onStorage);
-
-    void refreshFromStoreApi(true);
-    const pollTimer = window.setInterval(() => {
-      void refreshFromStoreApi(false);
-    }, 2000);
-    const onFocus = () => {
+    if (getAuthToken(scope)) {
       void refreshFromStoreApi(true);
+    }
+
+    const pollTimer = window.setInterval(() => {
+      if (getAuthToken(scope)) {
+        void refreshFromStoreApi(false);
+      }
+    }, 2500);
+
+    const onFocus = () => {
+      if (getAuthToken(scope)) {
+        void refreshFromStoreApi(true);
+      }
     };
     window.addEventListener('focus', onFocus);
 
     return () => {
       cleanupDesktop?.();
       channel?.close();
-      window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', onFocus);
       window.clearInterval(pollTimer);
     };
-  }, [refreshFromStoreApi]);
+  }, [refreshFromStoreApi, scope]);
 
   const clearWorkspaceData = useCallback(() => {
     const fresh = createEmptyNexBillState();
-    commitState(fresh);
-  }, [commitState]);
+    stateRef.current = fresh;
+    setState(fresh);
+  }, []);
 
   const setActiveCounter = useCallback(
     (counterId: string) => {
@@ -372,6 +458,7 @@ export function useNexBillStore(scope: StoreSyncScope = 'retail') {
     state,
     isDesktopApp: typeof window !== 'undefined' && Boolean(window.nexbillDesktop?.isDesktopApp),
     commitState,
+    applyAuthenticatedState,
     refreshFromStoreApi,
     clearWorkspaceData,
     setActiveCounter,

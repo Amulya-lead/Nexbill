@@ -25,68 +25,110 @@ import {
   adminProvisionStore,
   adminResetEmployeeCredentials,
   adminRevokeEmployee,
-  authenticatePlatformAdmin,
-  updatePlatformAdminPassword,
 } from '../core/retailStore';
+import {
+  changeAdminPasswordServerOrDesktop,
+  fetchAuthDirectory,
+  getAuthToken,
+  loginAdminServerOrDesktop,
+  logoutServerOrDesktop,
+  verifySessionServerOrDesktop,
+} from '../core/authClient';
 import type { NexBillState, Tenant, UserRole } from '../core/types';
 import { DesktopTitleBar } from './DesktopTitleBar';
 import { NexBillBrand } from './NexBillBrand';
 
-const ADMIN_SESSION_KEY = 'nexbill_admin_auth_session_v1';
+const ADMIN_TAB_KEY = 'nexbill_admin_active_tab_v2';
 type AdminTabId = 'directory' | 'stores' | 'credentials' | 'security';
 
-function readSavedAdminSession(): { authenticated: boolean; adminTab: AdminTabId } | null {
-  if (typeof window === 'undefined') return null;
+function readSavedAdminTab(): AdminTabId {
+  if (typeof window === 'undefined') return 'directory';
   try {
-    const raw = window.localStorage.getItem(ADMIN_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { authenticated?: boolean; adminTab?: AdminTabId };
-    if (!parsed.authenticated) return null;
+    const val = window.localStorage.getItem(ADMIN_TAB_KEY);
     const validTabs: AdminTabId[] = ['directory', 'stores', 'credentials', 'security'];
-    const validTab: AdminTabId =
-      parsed.adminTab && validTabs.includes(parsed.adminTab) ? parsed.adminTab : 'directory';
-    return { authenticated: true, adminTab: validTab };
+    return val && validTabs.includes(val as AdminTabId) ? (val as AdminTabId) : 'directory';
   } catch {
-    return null;
+    return 'directory';
   }
 }
 
 interface SuperAdminDashboardProps {
   state: NexBillState;
   onUpdateState: (next: NexBillState) => void;
+  onApplyAuthenticatedState?: (next: NexBillState) => void;
+  onClearWorkspace?: () => void;
   onRefreshState?: () => Promise<NexBillState | null>;
 }
 
 export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   state,
   onUpdateState,
+  onApplyAuthenticatedState,
+  onClearWorkspace,
 }) => {
   const [adminAuthenticated, setAdminAuthenticated] = useState(
-    () => Boolean(readSavedAdminSession()?.authenticated),
+    () => Boolean(getAuthToken('admin')),
   );
-  const [adminTab, setAdminTab] = useState<AdminTabId>(
-    () => readSavedAdminSession()?.adminTab ?? 'directory',
-  );
+  const [verifyingAdmin, setVerifyingAdmin] = useState(() => Boolean(getAuthToken('admin')));
+  const [adminTab, setAdminTab] = useState<AdminTabId>(() => readSavedAdminTab());
+  const [dirCounts, setDirCounts] = useState({
+    storesCount: 0,
+    branchesCount: 0,
+    staffCount: 0,
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
-      if (adminAuthenticated) {
-        window.localStorage.setItem(
-          ADMIN_SESSION_KEY,
-          JSON.stringify({ authenticated: true, adminTab }),
-        );
-      } else {
-        window.localStorage.removeItem(ADMIN_SESSION_KEY);
-      }
+      window.localStorage.setItem(ADMIN_TAB_KEY, adminTab);
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
-  }, [adminAuthenticated, adminTab]);
+  }, [adminTab]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const token = getAuthToken('admin');
+    if (!token) {
+      setAdminAuthenticated(false);
+      setVerifyingAdmin(false);
+      void fetchAuthDirectory('admin', true).then((dir) => {
+        if (!cancelled && dir.ok) {
+          setDirCounts({
+            storesCount: dir.storesCount ?? 0,
+            branchesCount: dir.branchesCount ?? 0,
+            staffCount: dir.staffCount ?? 0,
+          });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void verifySessionServerOrDesktop('admin').then((res) => {
+      if (cancelled) return;
+      setVerifyingAdmin(false);
+      if (res.ok) {
+        setAdminAuthenticated(true);
+        if (res.state) {
+          onApplyAuthenticatedState?.(res.state);
+        }
+      } else {
+        setAdminAuthenticated(false);
+        onClearWorkspace?.();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [onApplyAuthenticatedState, onClearWorkspace]);
 
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showAdminPass, setShowAdminPass] = useState(false);
+  const [isAdminSigningIn, setIsAdminSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [dirSearch, setDirSearch] = useState('');
@@ -144,7 +186,9 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [resetRole, setResetRole] = useState<UserRole>('CASHIER');
 
   // Admin Security State
+  const [currentAdminPass, setCurrentAdminPass] = useState('');
   const [newAdminPass, setNewAdminPass] = useState('');
+  const [isUpdatingAdminPass, setIsUpdatingAdminPass] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const filteredTenants = useMemo(() => {
@@ -158,18 +202,28 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     );
   }, [state.tenants, dirSearch]);
 
-  const handleAdminSignIn = (e: React.FormEvent) => {
+  const handleAdminSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = authenticatePlatformAdmin(state, {
-      email: loginEmail,
-      password: loginPassword,
-    });
-    if (!res.ok) {
-      setAuthError(res.error ?? 'Authentication failed.');
-      return;
-    }
+    setIsAdminSigningIn(true);
     setAuthError(null);
-    setAdminAuthenticated(true);
+    try {
+      const res = await loginAdminServerOrDesktop({
+        email: loginEmail,
+        password: loginPassword,
+      });
+      if (!res.ok) {
+        setAuthError(res.error ?? 'Authentication failed.');
+        return;
+      }
+      setLoginPassword('');
+      setAuthError(null);
+      if (res.state) {
+        onApplyAuthenticatedState?.(res.state);
+      }
+      setAdminAuthenticated(true);
+    } finally {
+      setIsAdminSigningIn(false);
+    }
   };
 
   const handleProvisionStore = (e: React.FormEvent) => {
@@ -375,17 +429,52 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     setNotice({ type: 'ok', text: `Revoked access for ${name}.` });
   };
 
-  const handleChangeAdminPassword = (e: React.FormEvent) => {
+  const handleChangeAdminPassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = updatePlatformAdminPassword(state, newAdminPass);
-    if (!res.ok) {
-      setNotice({ type: 'err', text: res.error ?? 'Could not update password.' });
-      return;
+    setIsUpdatingAdminPass(true);
+    try {
+      const res = await changeAdminPasswordServerOrDesktop(currentAdminPass, newAdminPass);
+      if (!res.ok) {
+        setNotice({ type: 'err', text: res.error ?? 'Could not update password.' });
+        return;
+      }
+      if (res.state) {
+        onApplyAuthenticatedState?.(res.state);
+      }
+      setCurrentAdminPass('');
+      setNewAdminPass('');
+      setNotice({
+        type: 'ok',
+        text: 'Platform Super Admin password updated and encrypted with scrypt.',
+      });
+    } finally {
+      setIsUpdatingAdminPass(false);
     }
-    onUpdateState(res.state);
-    setNewAdminPass('');
-    setNotice({ type: 'ok', text: 'Platform Super Admin password updated.' });
   };
+
+  const handleAdminSignOut = async () => {
+    await logoutServerOrDesktop('admin');
+    setLastIssuedCard(null);
+    setCurrentAdminPass('');
+    setNewAdminPass('');
+    onClearWorkspace?.();
+    setAdminAuthenticated(false);
+  };
+
+  if (verifyingAdmin) {
+    return (
+      <div className="h-screen flex flex-col bg-[#FCFAF7] text-[#0A1428]">
+        <DesktopTitleBar title="NexBill Admin Portal" />
+        <div className="flex-1 flex flex-col items-center justify-center gap-4">
+          <NexBillBrand variant="full" theme="light" size="md" />
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#F2CDB3] bg-white px-4 py-1.5 text-xs font-semibold text-[#C2440F] shadow-2xs">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            Verifying encrypted Admin session...
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!adminAuthenticated) {
     return (
@@ -431,19 +520,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   <div className="grid grid-cols-3 gap-2.5 px-1 text-center">
                     <div className="rounded-xl bg-[#FAF6F0] px-2 py-2.5 border border-[#EBE3D8]">
                       <p className="font-mono-num text-lg font-bold text-[#C2440F]">
-                        {state.tenants.length}
+                        {dirCounts.storesCount}
                       </p>
                       <p className="text-[10px] font-medium text-[#47526B]">Stores</p>
                     </div>
                     <div className="rounded-xl bg-[#FAF6F0] px-2 py-2.5 border border-[#EBE3D8]">
                       <p className="font-mono-num text-lg font-bold text-[#0A1428]">
-                        {state.branches.length}
+                        {dirCounts.branchesCount}
                       </p>
                       <p className="text-[10px] font-medium text-[#47526B]">Branches</p>
                     </div>
                     <div className="rounded-xl bg-[#FAF6F0] px-2 py-2.5 border border-[#EBE3D8]">
                       <p className="font-mono-num text-lg font-bold text-[#C2440F]">
-                        {state.employees.length}
+                        {dirCounts.staffCount}
                       </p>
                       <p className="text-[10px] font-medium text-[#47526B]">Staff</p>
                     </div>
@@ -532,9 +621,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
                     <button
                       type="submit"
-                      className="btn-terracotta w-full rounded-xl py-3 text-xs font-semibold cursor-pointer"
+                      disabled={isAdminSigningIn}
+                      className="btn-terracotta w-full rounded-xl py-3 text-xs font-semibold cursor-pointer disabled:opacity-70"
                     >
-                      Enter Admin Portal
+                      {isAdminSigningIn ? 'Verifying Credentials...' : 'Enter Admin Portal'}
                     </button>
                   </form>
                 </div>
@@ -580,7 +670,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setAdminAuthenticated(false)}
+                  onClick={() => void handleAdminSignOut()}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#EBE3D8] bg-white px-3.5 py-2 text-xs font-semibold text-[#0A1428] hover:border-[#C2440F] hover:text-[#C2440F] transition-colors cursor-pointer"
                 >
                   <LogOut className="h-3.5 w-3.5 text-[#C2440F]" />
@@ -618,7 +708,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setAdminTab(t.id)}
+                    onClick={() => {
+                      setLastIssuedCard(null);
+                      setAdminTab(t.id);
+                    }}
                     className={`nex-press inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                       adminTab === t.id
                         ? 'bg-gradient-to-r from-[#C2440F] to-[#D9531B] text-white shadow-xs'
@@ -1316,25 +1409,34 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                     <div className="rounded-md border border-[#B84A24]/30 bg-[#FFF7F2] p-4 space-y-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <p className="font-mono-num text-[11px] font-bold uppercase tracking-wider text-[#B84A24]">
-                          Ready-to-Share Access Slip
+                          One-Time Access Slip (Share &amp; Dismiss)
                         </p>
-                        <button
-                          type="button"
-                          onClick={handleCopyAccessSlip}
-                          className="inline-flex items-center gap-1 rounded border border-[#B84A24]/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0D1520] hover:border-[#B84A24] cursor-pointer"
-                        >
-                          {copiedSlip ? (
-                            <>
-                              <Check className="h-3 w-3 text-[#157f5c]" />
-                              Copied
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3 w-3 text-[#B84A24]" />
-                              Copy Access Details
-                            </>
-                          )}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleCopyAccessSlip}
+                            className="inline-flex items-center gap-1 rounded border border-[#B84A24]/30 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0D1520] hover:border-[#B84A24] cursor-pointer"
+                          >
+                            {copiedSlip ? (
+                              <>
+                                <Check className="h-3 w-3 text-[#157f5c]" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3 text-[#B84A24]" />
+                                Copy Access Details
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLastIssuedCard(null)}
+                            className="inline-flex items-center rounded border border-[#EBE3D8] bg-white px-2 py-1 text-[11px] font-semibold text-[#47526B] hover:border-[#C2440F] hover:text-[#C2440F] cursor-pointer"
+                          >
+                            Hide
+                          </button>
+                        </div>
                       </div>
                       <p className="text-[#0D1520]">
                         <strong>{lastIssuedCard.name}</strong> ({lastIssuedCard.role}) ·{' '}
@@ -1411,8 +1513,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                               {store?.name} · {br?.code} ({br?.name})
                             </p>
                             <p className="font-mono-num text-[11px] text-[#0D1520]">
-                              {emp.email ? `${emp.email} · ` : 'Counter PIN only · '}
-                              PIN: {emp.shiftPin ? 'Encrypted (PBKDF2)' : 'Not set'}
+                              {emp.email ? `${emp.email} (Password Encrypted) · ` : 'Counter PIN only · '}
+                              PIN:{' '}
+                              {emp.hasShiftPin || emp.shiftPin
+                                ? 'Encrypted (scrypt / PBKDF2)'
+                                : 'Not set'}
                             </p>
 
                             {isEditing && (
@@ -1480,6 +1585,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </p>
                 <label className="block text-xs">
                   <span className="font-semibold text-[#0D1520]">
+                    Current Admin Password
+                  </span>
+                  <input
+                    type="password"
+                    required
+                    value={currentAdminPass}
+                    onChange={(e) => setCurrentAdminPass(e.target.value)}
+                    placeholder="Verify current password"
+                    className="mt-1 w-full rounded-md border border-[#0D1520]/15 bg-[#FAF8F5] px-3.5 py-2.5 text-xs focus:border-[#B84A24] focus:bg-white focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="font-semibold text-[#0D1520]">
                     New Admin Password (6+ chars)
                   </span>
                   <input
@@ -1494,9 +1612,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </label>
                 <button
                   type="submit"
-                  className="btn-terracotta rounded-md px-5 py-2.5 text-xs font-semibold cursor-pointer"
+                  disabled={isUpdatingAdminPass}
+                  className="btn-terracotta rounded-md px-5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-70"
                 >
-                  Update Admin Password
+                  {isUpdatingAdminPass ? 'Encrypting & Updating...' : 'Update Admin Password'}
                 </button>
               </form>
             )}

@@ -1,11 +1,16 @@
 /**
- * Cryptographic password & PIN hashing (salted PBKDF2-HMAC-SHA256).
- * Format: nbsec$v1$<32-hex-salt>$<64-hex-derived-key>
- * Synchronous, zero-dependency, works identically in Browser, Electron, Node.js, and Vitest.
+ * Cryptographic password & PIN hashing (salted PBKDF2-HMAC-SHA256 / server scrypt).
+ * Supports:
+ * - nbsec$scrypt$<saltHex>$<dkHex> (verified on server / Node)
+ * - nbsec$v2$<iterations>$<32-hex-salt>$<64-hex-derived-key> (PBKDF2-HMAC-SHA256)
+ * - nbsec$v1$<32-hex-salt>$<64-hex-derived-key> (legacy 2048-round PBKDF2-HMAC-SHA256)
  */
 
-const PREFIX = 'nbsec$v1$';
-const PBKDF2_ITERATIONS = 2048;
+const PREFIX_V1 = 'nbsec$v1$';
+const PREFIX_V2 = 'nbsec$v2$';
+const PREFIX_SCRYPT = 'nbsec$scrypt$';
+const V1_ITERATIONS = 2048;
+const V2_ITERATIONS = 10000;
 
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -187,26 +192,47 @@ function constantTimeEqual(a: string, b: string): boolean {
 }
 
 export function isHashedSecret(value?: string | null): boolean {
-  return typeof value === 'string' && value.startsWith(PREFIX);
+  return (
+    typeof value === 'string' &&
+    (value.startsWith(PREFIX_SCRYPT) || value.startsWith(PREFIX_V2) || value.startsWith(PREFIX_V1))
+  );
 }
 
 export function hashSecret(plainText: string): string {
   if (!plainText) return '';
   if (isHashedSecret(plainText)) return plainText;
   const salt = generateSaltBytes(16);
-  const dk = pbkdf2Sha256(plainText, salt, PBKDF2_ITERATIONS);
-  return `${PREFIX}${bytesToHex(salt)}$${bytesToHex(dk)}`;
+  const dk = pbkdf2Sha256(plainText, salt, V2_ITERATIONS);
+  return `${PREFIX_V2}${V2_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(dk)}`;
 }
 
 export function verifySecret(plainInput: string, storedSecret?: string | null): boolean {
   if (!storedSecret || typeof plainInput !== 'string') return false;
+  if (
+    storedSecret === '__REDACTED__' ||
+    storedSecret === '__ENCRYPTED__' ||
+    storedSecret === '__SERVER_VERIFIED__'
+  ) {
+    return false;
+  }
   if (!isHashedSecret(storedSecret)) {
     return constantTimeEqual(plainInput, storedSecret);
   }
-  const rest = storedSecret.slice(PREFIX.length);
-  const parts = rest.split('$');
-  if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
-  const saltBytes = hexToBytes(parts[0]);
-  const derived = bytesToHex(pbkdf2Sha256(plainInput, saltBytes, PBKDF2_ITERATIONS));
-  return constantTimeEqual(derived, parts[1]);
+  if (storedSecret.startsWith(PREFIX_V2)) {
+    const parts = storedSecret.slice(PREFIX_V2.length).split('$');
+    if (parts.length !== 3) return false;
+    const iters = Math.max(1000, Number.parseInt(parts[0], 10) || V2_ITERATIONS);
+    if (!parts[1] || !parts[2]) return false;
+    const saltBytes = hexToBytes(parts[1]);
+    const derived = bytesToHex(pbkdf2Sha256(plainInput, saltBytes, iters));
+    return constantTimeEqual(derived, parts[2]);
+  }
+  if (storedSecret.startsWith(PREFIX_V1)) {
+    const parts = storedSecret.slice(PREFIX_V1.length).split('$');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) return false;
+    const saltBytes = hexToBytes(parts[0]);
+    const derived = bytesToHex(pbkdf2Sha256(plainInput, saltBytes, V1_ITERATIONS));
+    return constantTimeEqual(derived, parts[1]);
+  }
+  return false;
 }

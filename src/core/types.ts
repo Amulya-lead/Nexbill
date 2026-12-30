@@ -43,6 +43,8 @@ export interface Employee {
   email?: string;
   password?: string;
   shiftPin?: string;
+  hasPassword?: boolean;
+  hasShiftPin?: boolean;
   role: UserRole;
   shiftCode: string;
   maxDiscountPct: number;

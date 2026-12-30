@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatINR } from '../core/money';
+import { getAuthToken } from '../core/authClient';
 import {
   createBackupNow,
   extractRestorableBackupState,
@@ -81,7 +82,7 @@ export const BackupVaultPanel: React.FC<BackupVaultPanelProps> = ({
     if (window.nexbillDesktop?.importBackup) {
       setBusy('restore');
       try {
-        const res = await window.nexbillDesktop.importBackup();
+        const res = await window.nexbillDesktop.importBackup(getAuthToken('retail'));
         if (res.ok && res.data && Array.isArray(res.data.tenants)) {
           onRestoreState(res.data);
           setFeedback({ type: 'ok', text: 'Backup snapshot restored into NexBill workspace.' });

@@ -1,3 +1,4 @@
+import { getAuthHeaders } from './authClient';
 import type { AiProofSignal, AiProofVerificationResult, StoreOperatingMode } from './types';
 
 const STORE_API_BASE = 'http://127.0.0.1:4310';
@@ -81,7 +82,7 @@ export async function verifyRefundProofWithAi(input: {
   try {
     const res = await fetch(`${STORE_API_BASE}/api/ai/verify-proof`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders('retail') },
       body: JSON.stringify(input),
     });
     if (res.ok) {

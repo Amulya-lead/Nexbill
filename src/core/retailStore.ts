@@ -113,33 +113,41 @@ export function updatePlatformAdminPassword(
   };
 }
 
+const isPlaceholderSecret = (val?: string | null) =>
+  val === '__REDACTED__' || val === '__ENCRYPTED__' || val === '__SERVER_VERIFIED__';
+
 export function migrateStateSecrets(state: NexBillState): NexBillState {
   const nextAdmin = state.platformAdmin
     ? {
         ...state.platformAdmin,
-        password: isHashedSecret(state.platformAdmin.password)
-          ? state.platformAdmin.password
-          : hashSecret(state.platformAdmin.password),
+        password:
+          isHashedSecret(state.platformAdmin.password) ||
+          isPlaceholderSecret(state.platformAdmin.password)
+            ? state.platformAdmin.password
+            : hashSecret(state.platformAdmin.password),
       }
     : null;
   const nextTenants = state.tenants.map((t) => ({
     ...t,
-    managerApprovalPin: isHashedSecret(t.managerApprovalPin)
-      ? t.managerApprovalPin
-      : hashSecret(t.managerApprovalPin),
+    managerApprovalPin:
+      isHashedSecret(t.managerApprovalPin) || isPlaceholderSecret(t.managerApprovalPin)
+        ? t.managerApprovalPin
+        : hashSecret(t.managerApprovalPin),
   }));
   const nextEmployees = state.employees.map((e) => ({
     ...e,
-    password: e.password
-      ? isHashedSecret(e.password)
-        ? e.password
-        : hashSecret(e.password)
-      : undefined,
-    shiftPin: e.shiftPin
-      ? isHashedSecret(e.shiftPin)
-        ? e.shiftPin
-        : hashSecret(e.shiftPin)
-      : undefined,
+    password:
+      e.password && !isPlaceholderSecret(e.password)
+        ? isHashedSecret(e.password)
+          ? e.password
+          : hashSecret(e.password)
+        : e.password,
+    shiftPin:
+      e.shiftPin && !isPlaceholderSecret(e.shiftPin)
+        ? isHashedSecret(e.shiftPin)
+          ? e.shiftPin
+          : hashSecret(e.shiftPin)
+        : e.shiftPin,
   }));
   return {
     ...state,
@@ -341,6 +349,8 @@ export function adminIssueCredentials(
     email: cleanEmail || undefined,
     password: cleanEmail && input.password ? hashSecret(input.password) : undefined,
     shiftPin: hashSecret(input.shiftPin.trim()),
+    hasPassword: Boolean(cleanEmail && input.password),
+    hasShiftPin: true,
     role: input.role,
     shiftCode: `SHF-${branch.code}-${String(state.employees.length + 1).padStart(2, '0')}`,
     maxDiscountPct: Math.min(35, Math.max(0, Math.trunc(input.maxDiscountPct))),
@@ -2033,16 +2043,28 @@ export function adminResetEmployeeCredentials(
 
   const nextEmail =
     input.email !== undefined ? input.email.trim().toLowerCase() : existing.email;
-  const nextPassword =
-    input.password && input.password.trim().length > 0 ? input.password : existing.password;
-  const nextShiftPin =
-    input.shiftPin && input.shiftPin.trim().length > 0 ? input.shiftPin.trim() : existing.shiftPin;
+  const hasNewPassword = Boolean(input.password && input.password.trim().length > 0);
+  const nextPassword = hasNewPassword ? input.password : existing.password;
+  const hasExistingEncryptedPassword = Boolean(existing.hasPassword);
+  const hasNewShiftPin = Boolean(input.shiftPin && input.shiftPin.trim().length > 0);
+  const nextShiftPin = hasNewShiftPin ? input.shiftPin!.trim() : existing.shiftPin;
+  const hasExistingEncryptedPin = Boolean(existing.hasShiftPin);
 
   if (nextEmail) {
-    if (!nextEmail.includes('@') || (nextPassword?.trim().length ?? 0) < 6) {
+    if (
+      !nextEmail.includes('@') ||
+      (!hasExistingEncryptedPassword && (nextPassword?.trim().length ?? 0) < 6)
+    ) {
       return {
         ok: false,
         error: 'Portal accounts require a valid email and at least 6-character password.',
+        state,
+      };
+    }
+    if (hasNewPassword && (nextPassword?.trim().length ?? 0) < 6) {
+      return {
+        ok: false,
+        error: 'New password must be at least 6 characters.',
         state,
       };
     }
@@ -2054,7 +2076,7 @@ export function adminResetEmployeeCredentials(
     }
   }
 
-  if (!nextShiftPin || nextShiftPin.length < 4) {
+  if ((!hasExistingEncryptedPin && (!nextShiftPin || nextShiftPin.length < 4)) || (hasNewShiftPin && nextShiftPin!.length < 4)) {
     return { ok: false, error: 'Shift PIN must be at least 4 characters.', state };
   }
 
@@ -2062,8 +2084,16 @@ export function adminResetEmployeeCredentials(
   const updated: Employee = {
     ...existing,
     email: nextEmail || undefined,
-    password: nextEmail && nextPassword ? hashSecret(nextPassword) : undefined,
-    shiftPin: hashSecret(nextShiftPin),
+    password: nextEmail
+      ? hasNewPassword && nextPassword
+        ? hashSecret(nextPassword)
+        : existing.password || (hasExistingEncryptedPassword ? '__ENCRYPTED__' : undefined)
+      : undefined,
+    shiftPin: hasNewShiftPin && nextShiftPin
+      ? hashSecret(nextShiftPin)
+      : existing.shiftPin || (hasExistingEncryptedPin ? '__ENCRYPTED__' : undefined),
+    hasPassword: Boolean(nextEmail && (hasNewPassword || existing.password || hasExistingEncryptedPassword)),
+    hasShiftPin: Boolean(hasNewShiftPin || existing.shiftPin || hasExistingEncryptedPin),
     role: nextRole,
     offlinePinAuthorized: nextRole === 'MANAGER' || nextRole === 'OWNER',
   };

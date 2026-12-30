@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const {
@@ -6,8 +6,18 @@ const {
   readStoreSafe,
   writeStoreScopedAtomic,
   ensureDailyBackup,
-  registerDesktopBackupIpc,
+  migrateStateSecretsNode,
+  sanitizeStateForScope,
 } = require('../server/store-persistence.cjs');
+const {
+  loadOrCreateServerSecret,
+  issueSessionToken,
+  verifySessionToken,
+  revokeSessionToken,
+  authenticateAdminRequest,
+  changeAdminPasswordRequest,
+  getPublicLoginDirectory,
+} = require('../server/auth-session.cjs');
 const {
   getSupabaseEnvConfig,
   pullSupabaseSnapshot,
@@ -18,12 +28,53 @@ function getSharedStoreFilePath() {
   return resolveSharedStorePath(app.getPath('appData'));
 }
 
+const serverSecret = loadOrCreateServerSecret(resolveSharedStorePath(app.getPath('appData')));
+let activeAdminToken = '';
+
 function readStoreSync() {
   return readStoreSafe(getSharedStoreFilePath());
 }
 
 function writeStoreAtomic(stateObj, scope = 'admin') {
   return writeStoreScopedAtomic(getSharedStoreFilePath(), stateObj, scope);
+}
+
+function authorizeAdminToken(token) {
+  const diskState = readStoreSync();
+  return verifySessionToken(serverSecret, token, 'admin', diskState);
+}
+
+function buildEmptyAdminBootstrap() {
+  return {
+    networkMode: 'ONLINE',
+    activeTenantId: '',
+    activeBranchId: '',
+    activeCounterId: 'CTR-01',
+    activeEmployeeId: '',
+    activeRole: 'SUPER_ADMIN',
+    platformAdmin: {
+      name: 'Platform Super Admin',
+      email: 'superadmin@nexbill.app',
+      password: '__ENCRYPTED__',
+      createdAt: new Date().toISOString(),
+    },
+    tenants: [],
+    branches: [],
+    employees: [],
+    products: [],
+    suppliers: [],
+    purchaseOrders: [],
+    invoices: [],
+    returns: [],
+    refundApplications: [],
+    damagedReports: [],
+    stockLedger: [],
+    approvalRequests: [],
+    riskAlerts: [],
+    auditEvents: [],
+    syncOutbox: [],
+    sequenceCounters: {},
+  };
 }
 
 let adminWindow = null;
@@ -55,32 +106,39 @@ function createStandaloneAdminWindow() {
   const devUrl = process.env.NEXBILL_ADMIN_DEV_URL;
   const distHtml = path.join(__dirname, '..', 'dist-admin-site', 'index.html');
 
-  const syncAdminFromCloud = async () => {
+  const syncAdminFromCloud = async (token = '') => {
     try {
       const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
-      if (!sbCfg) return readStoreSync();
-      const remote = await Promise.race([
-        pullSupabaseSnapshot(sbCfg),
-        new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
-      ]);
-      const local = readStoreSync();
-      if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
-        if (!local || !local.tenants?.length) {
-          writeStoreAtomic(remote.state, 'admin');
-          writeStoreAtomic(remote.state, 'retail');
-        } else {
-          writeStoreAtomic(remote.state, 'retail');
+      if (sbCfg) {
+        const remote = await Promise.race([
+          pullSupabaseSnapshot(sbCfg),
+          new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
+        ]);
+        const local = readStoreSync();
+        if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
+          const secured = migrateStateSecretsNode(remote.state);
+          if (!local || !local.tenants?.length) {
+            writeStoreAtomic(secured, 'admin');
+            writeStoreAtomic(secured, 'retail');
+          } else {
+            writeStoreAtomic(secured, 'retail');
+          }
         }
-        const merged = readStoreSync();
-        if (merged && adminWindow && !adminWindow.isDestroyed()) {
-          adminWindow.webContents.send('nexbill:state-updated', merged);
-        }
-        return merged;
       }
-      return local;
     } catch {
-      return readStoreSync();
+      // ignore offline sync error
     }
+
+    const latest = readStoreSync();
+    const check = authorizeAdminToken(token || activeAdminToken);
+    if (check.ok) {
+      const sanitized = latest ? sanitizeStateForScope(latest, 'admin') : buildEmptyAdminBootstrap();
+      if (adminWindow && !adminWindow.isDestroyed()) {
+        adminWindow.webContents.send('nexbill:state-updated', sanitized);
+      }
+      return sanitized;
+    }
+    return null;
   };
 
   const reloadAdminWindowNow = () => {
@@ -108,9 +166,14 @@ function createStandaloneAdminWindow() {
   });
 
   const pushLatest = () => {
-    if (adminWindow && !adminWindow.isDestroyed()) {
+    if (!adminWindow || adminWindow.isDestroyed() || !activeAdminToken) return;
+    const check = authorizeAdminToken(activeAdminToken);
+    if (check.ok) {
       const latest = readStoreSync();
-      if (latest) adminWindow.webContents.send('nexbill:state-updated', latest);
+      adminWindow.webContents.send(
+        'nexbill:state-updated',
+        latest ? sanitizeStateForScope(latest, 'admin') : buildEmptyAdminBootstrap(),
+      );
     }
   };
 
@@ -130,7 +193,7 @@ function createStandaloneAdminWindow() {
   }
 
   ipcMain.removeHandler('nexbill:sync-cloud');
-  ipcMain.handle('nexbill:sync-cloud', async () => syncAdminFromCloud());
+  ipcMain.handle('nexbill:sync-cloud', async (_event, token) => syncAdminFromCloud(token));
 
   ipcMain.removeHandler('nexbill:reload-app');
   ipcMain.handle('nexbill:reload-app', async () => {
@@ -151,18 +214,96 @@ function createStandaloneAdminWindow() {
   }
 }
 
-ipcMain.on('nexbill:load-state-sync', (event) => {
-  event.returnValue = readStoreSync();
+ipcMain.handle('nexbill:auth-directory', async () => {
+  const disk = readStoreSync();
+  return { ok: true, ...getPublicLoginDirectory(disk, true) };
 });
 
-ipcMain.handle('nexbill:save-state', async (_event, stateObj, scope) => {
+ipcMain.handle('nexbill:auth-admin-login', async (_event, payload) => {
+  const disk = readStoreSync();
+  const res = authenticateAdminRequest(disk, payload || {}, 'desktop-admin', serverSecret);
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+  activeAdminToken = res.token;
+  if (res.upgradedState) {
+    const saved = writeStoreAtomic(res.upgradedState, 'admin');
+    const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
+    if (sbCfg) void pushSupabaseSnapshot(sbCfg, saved);
+  }
+  return {
+    ok: true,
+    token: res.token,
+    session: res.session,
+    state: res.sanitizedState || buildEmptyAdminBootstrap(),
+  };
+});
+
+ipcMain.handle('nexbill:auth-verify-session', async (_event, token) => {
+  const check = authorizeAdminToken(token);
+  if (!check.ok) {
+    if (token === activeAdminToken) activeAdminToken = '';
+    return { ok: false, error: check.error };
+  }
+  activeAdminToken = token;
+  const disk = readStoreSync();
+  return {
+    ok: true,
+    session: check.session,
+    state: disk ? sanitizeStateForScope(disk, 'admin') : buildEmptyAdminBootstrap(),
+  };
+});
+
+ipcMain.handle('nexbill:auth-logout', async (_event, token) => {
+  if (token) revokeSessionToken(serverSecret, token);
+  activeAdminToken = '';
+  return { ok: true };
+});
+
+ipcMain.handle('nexbill:auth-admin-change-password', async (_event, token, currentPassword, newPassword) => {
+  const check = authorizeAdminToken(token || activeAdminToken);
+  if (!check.ok) return { ok: false, error: check.error };
+  const current = readStoreSync() || buildEmptyAdminBootstrap();
+  const res = changeAdminPasswordRequest(current, currentPassword, newPassword);
+  if (!res.ok) return { ok: false, error: res.error };
+  const saved = writeStoreAtomic(res.nextState, 'admin');
+  const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
+  if (sbCfg) void pushSupabaseSnapshot(sbCfg, saved);
+  const refreshed = issueSessionToken(serverSecret, {
+    scope: 'admin',
+    email: saved.platformAdmin?.email || check.session.email,
+    role: 'SUPER_ADMIN',
+  });
+  activeAdminToken = refreshed.token;
+  return {
+    ok: true,
+    token: refreshed.token,
+    state: sanitizeStateForScope(saved, 'admin'),
+  };
+});
+
+ipcMain.on('nexbill:load-state-sync', (event, token) => {
+  const check = authorizeAdminToken(token || activeAdminToken);
+  if (!check.ok) {
+    event.returnValue = null;
+    return;
+  }
+  const disk = readStoreSync();
+  event.returnValue = disk ? sanitizeStateForScope(disk, 'admin') : buildEmptyAdminBootstrap();
+});
+
+ipcMain.handle('nexbill:save-state', async (_event, stateObj, _scope, token) => {
+  const check = authorizeAdminToken(token || activeAdminToken);
+  if (!check.ok) {
+    return { ok: false, error: check.error || 'Admin authentication required.' };
+  }
   try {
-    const saved = writeStoreAtomic(stateObj, scope === 'retail' ? 'retail' : 'admin');
+    const saved = writeStoreAtomic(stateObj, 'admin');
     const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
     if (sbCfg) {
       void pushSupabaseSnapshot(sbCfg, saved);
     }
-    return { ok: true, state: saved };
+    return { ok: true, state: sanitizeStateForScope(saved, 'admin') };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Write failed' };
   }
@@ -172,20 +313,15 @@ ipcMain.handle('nexbill:get-app-info', async () => ({
   isDesktopApp: true,
   appVersion: app.getVersion(),
   platform: process.platform,
-  dataPath: getSharedStoreFilePath(),
+  dataPath: '',
 }));
-
-registerDesktopBackupIpc({
-  ipcMain,
-  dialog,
-  getWindow: () => adminWindow,
-  getStoreFilePath: getSharedStoreFilePath,
-});
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   const initialLocal = readStoreSync();
-  if (initialLocal) ensureDailyBackup(getSharedStoreFilePath(), initialLocal, false);
+  if (initialLocal) {
+    ensureDailyBackup(getSharedStoreFilePath(), migrateStateSecretsNode(initialLocal), false);
+  }
   const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
   if (sbCfg) {
     void pullSupabaseSnapshot(sbCfg).then((remote) => {
@@ -200,10 +336,12 @@ app.whenReady().then(() => {
           (remote.state.auditEvents?.length || 0) > (local.auditEvents?.length || 0) ||
           (remote.state.riskAlerts?.length || 0) > (local.riskAlerts?.length || 0));
       if (shouldHydrate) {
-        writeStoreAtomic(remote.state, 'admin');
-        const merged = writeStoreAtomic(remote.state, 'retail');
-        if (adminWindow && !adminWindow.isDestroyed()) {
-          adminWindow.webContents.send('nexbill:state-updated', merged);
+        const secured = migrateStateSecretsNode(remote.state);
+        writeStoreAtomic(secured, 'admin');
+        const merged = writeStoreAtomic(secured, 'retail');
+        const check = authorizeAdminToken(activeAdminToken);
+        if (check.ok && adminWindow && !adminWindow.isDestroyed()) {
+          adminWindow.webContents.send('nexbill:state-updated', sanitizeStateForScope(merged, 'admin'));
         }
       }
     });

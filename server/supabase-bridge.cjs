@@ -1,6 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 
+const { migrateStateSecretsNode } = require('./store-persistence.cjs');
+
 const SCOPE_KEY = 'nexbill_primary_workspace';
 
 function parseDotEnvFile(filePath) {
@@ -40,10 +42,24 @@ function getSupabaseEnvConfig(projectRoot = path.resolve(__dirname, '..')) {
     mergedEnv = { ...envMain, ...envLocal, ...mergedEnv };
   }
 
-  const url = (process.env.VITE_SUPABASE_URL || mergedEnv.VITE_SUPABASE_URL || '')
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    mergedEnv.SUPABASE_URL ||
+    mergedEnv.VITE_SUPABASE_URL ||
+    ''
+  )
     .trim()
     .replace(/\/+$/, '');
-  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || mergedEnv.VITE_SUPABASE_ANON_KEY || '').trim();
+  const anonKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    mergedEnv.SUPABASE_SERVICE_ROLE_KEY ||
+    mergedEnv.SUPABASE_ANON_KEY ||
+    mergedEnv.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
 
   if (!url || !anonKey || url.includes('YOUR_PROJECT_REF')) {
     return null;
@@ -91,8 +107,9 @@ async function upsertRows(config, table, rows) {
   }
 }
 
-async function pushSupabaseSnapshot(config, state) {
-  if (!config || !state || !Array.isArray(state.tenants)) return false;
+async function pushSupabaseSnapshot(config, rawState) {
+  if (!config || !rawState || !Array.isArray(rawState.tenants)) return false;
+  const state = migrateStateSecretsNode(rawState);
   try {
     const nextVersion = Date.now();
     const res = await fetch(`${config.url}/rest/v1/nexbill_store_sync?on_conflict=scope_key`, {

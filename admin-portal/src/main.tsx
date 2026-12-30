@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource/plus-jakarta-sans/latin-400.css';
 import '@fontsource/plus-jakarta-sans/latin-500.css';
@@ -15,12 +15,19 @@ import { useNexBillStore } from '../../src/core/useNexBillStore';
 import './admin.css';
 
 function SeparateAdminWebsite() {
-  const { state, commitState, refreshFromStoreApi } = useNexBillStore('admin');
+  const [sessionResetSignal, setSessionResetSignal] = useState(0);
+  const { state, commitState, applyAuthenticatedState, refreshFromStoreApi, clearWorkspaceData } =
+    useNexBillStore('admin', {
+      onSessionInvalidated: () => setSessionResetSignal((n) => n + 1),
+    });
 
   return (
     <SuperAdminDashboard
+      key={sessionResetSignal}
       state={state}
       onUpdateState={commitState}
+      onApplyAuthenticatedState={applyAuthenticatedState}
+      onClearWorkspace={clearWorkspaceData}
       onRefreshState={() => refreshFromStoreApi(true)}
     />
   );

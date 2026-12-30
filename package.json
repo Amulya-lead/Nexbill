@@ -56,8 +56,10 @@
       "electron/main.cjs",
       "electron/preload.cjs",
       "server/store-persistence.cjs",
+      "server/auth-session.cjs",
       "server/supabase-bridge.cjs",
       "server/product-image-service.cjs",
+      "server/ai-proof-verifier.cjs",
       "build/icon.png",
       "build/icon.ico"
     ],
