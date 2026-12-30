@@ -255,7 +255,13 @@ function authenticateRetailRequest(diskState, body, clientIp, secretKey) {
     const adminEmail = (diskState?.platformAdmin?.email || 'superadmin@nexbill.app')
       .trim()
       .toLowerCase();
-    if (cleanId === adminEmail) {
+    matchedEmp = (diskState.employees || []).find(
+      (e) =>
+        (e.email?.trim().toLowerCase() === cleanId ||
+          (Boolean(e.password) && e.name.trim().toLowerCase() === cleanId)) &&
+        verifySecretNode(plainPassword, e.password),
+    );
+    if (!matchedEmp && cleanId === adminEmail) {
       return {
         ok: false,
         status: 403,
@@ -263,12 +269,6 @@ function authenticateRetailRequest(diskState, body, clientIp, secretKey) {
           'Super Admin credentials belong on the separate Admin Portal (http://localhost:5174 or NexBill Admin Portal shortcut), not Store Login.',
       };
     }
-    matchedEmp = (diskState.employees || []).find(
-      (e) =>
-        (e.email?.trim().toLowerCase() === cleanId ||
-          (Boolean(e.password) && e.name.trim().toLowerCase() === cleanId)) &&
-        verifySecretNode(plainPassword, e.password),
-    );
     if (!matchedEmp) {
       recordAuthFailure(bucketKey);
       return { ok: false, status: 401, error: 'Invalid username/email or password.' };

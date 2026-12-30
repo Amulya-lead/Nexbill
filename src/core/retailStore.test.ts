@@ -1156,5 +1156,28 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
       secretKey,
     );
     expect(newAdminAuth.ok).toBe(true);
+
+    // Store employee sharing platformAdmin email still authenticates on Store Portal with their own store password
+    const sharedEmailEmp = adminIssueCredentials(afterAdminChange, {
+      tenantId: base.tenants[0]!.id,
+      branchId: base.branches[0]!.id,
+      name: 'Store Owner Shared',
+      role: 'OWNER',
+      email: 'superadmin@nexbill.app',
+      password: 'StoreOwnerOnly#99',
+      shiftPin: '7890',
+      maxDiscountPct: 25,
+      openingFloatPaise: 0,
+    });
+    expect(sharedEmailEmp.ok).toBe(true);
+    const sharedDisk = persistence.migrateStateSecretsNode(sharedEmailEmp.state);
+    const storeOwnerLogin = authSession.authenticateRetailRequest(
+      sharedDisk,
+      { mode: 'PORTAL', email: 'superadmin@nexbill.app', password: 'StoreOwnerOnly#99' },
+      '127.0.0.1',
+      secretKey,
+    );
+    expect(storeOwnerLogin.ok).toBe(true);
+    expect(storeOwnerLogin.session.employeeId).toBe(sharedEmailEmp.employee!.id);
   });
 });
