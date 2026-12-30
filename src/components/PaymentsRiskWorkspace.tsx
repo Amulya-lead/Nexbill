@@ -129,69 +129,126 @@ export const PaymentsRiskWorkspace: React.FC<PaymentsRiskWorkspaceProps> = ({
             Completed customer bills from the Billing Counter will appear here.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[11px] uppercase tracking-wider text-[#47526B]">
-                <tr>
-                  <th className="px-5 py-3 font-semibold">Bill No.</th>
-                  <th className="px-5 py-3 font-semibold">Items Bought</th>
-                  <th className="px-5 py-3 font-semibold">Method</th>
-                  <th className="px-5 py-3 font-semibold">Status</th>
-                  <th className="px-5 py-3 font-semibold">Date &amp; Time</th>
-                  <th className="px-5 py-3 font-semibold">Total</th>
-                  <th className="px-5 py-3 font-semibold text-right">Receipt</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EBE3D8]">
-                {filteredBills.map((inv) => (
-                  <tr key={inv.id} className="hover:bg-[#FFF9F4] transition-colors">
-                    <td className="px-5 py-3 font-mono-num font-bold text-[#C2440F]">
-                      {inv.invoiceNumber}
-                    </td>
-                    <td className="px-5 py-3 text-[#0A1428]">
-                      {inv.lines.map((l) => `${l.qty}× ${l.name}`).join(', ')}
-                    </td>
-                    <td className="px-5 py-3 font-mono-num text-[11px] text-[#47526B]">
-                      {inv.payment.method === 'CASH'
-                        ? 'Cash'
-                        : inv.payment.method === 'UPI_RAZORPAY'
-                          ? 'UPI'
-                          : 'Card'}
-                    </td>
-                    <td className="px-5 py-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                          inv.status === 'RETURNED'
-                            ? 'bg-[#fdf2f2] text-[#b91c1c]'
-                            : inv.status === 'PARTIALLY_RETURNED'
-                              ? 'bg-[#fef3c7] text-[#b45309]'
-                              : 'bg-[#effaf4] text-[#157f5c]'
-                        }`}
-                      >
-                        {inv.status.replace('_', ' ')}
+          <>
+            {/* Mobile Stacked Bills Cards */}
+            <div className="md:hidden divide-y divide-[#EBE3D8]">
+              {filteredBills.map((inv) => (
+                <div key={`mob-${inv.id}`} className="p-4 space-y-2.5 bg-white">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono-num text-xs font-bold text-[#C2440F]">
+                        {inv.invoiceNumber}
                       </span>
-                    </td>
-                    <td className="px-5 py-3 text-[#47526B]">
-                      {new Date(inv.createdAt).toLocaleString()}
-                    </td>
-                    <td className="px-5 py-3 font-mono-num font-bold text-[#0A1428]">
-                      {formatINR(inv.grandTotalPaise)}
-                    </td>
-                    <td className="px-5 py-3 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => void handlePrint(inv)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3 py-1.5 text-[11px] font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors cursor-pointer"
-                      >
-                        <Printer className="h-3.5 w-3.5" />
-                        Print Bill
-                      </button>
-                    </td>
+                      <p className="text-[11px] text-[#47526B]">
+                        {new Date(inv.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase shrink-0 ${
+                        inv.status === 'RETURNED'
+                          ? 'bg-[#fdf2f2] text-[#b91c1c]'
+                          : inv.status === 'PARTIALLY_RETURNED'
+                            ? 'bg-[#fef3c7] text-[#b45309]'
+                            : 'bg-[#effaf4] text-[#157f5c]'
+                      }`}
+                    >
+                      {inv.status.replace('_', ' ')}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-[#0A1428] leading-relaxed">
+                    {inv.lines.map((l) => `${l.qty}× ${l.name}`).join(', ')}
+                  </p>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <div className="text-xs font-mono-num">
+                      <span className="text-[#47526B]">
+                        {inv.payment.method === 'CASH'
+                          ? 'Cash'
+                          : inv.payment.method === 'UPI_RAZORPAY'
+                            ? 'UPI'
+                            : 'Card'}
+                        {' · '}
+                      </span>
+                      <strong className="text-[#0A1428]">{formatINR(inv.grandTotalPaise)}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handlePrint(inv)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3 py-1.5 text-[11px] font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      Print Bill
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[11px] uppercase tracking-wider text-[#47526B]">
+                  <tr>
+                    <th className="px-5 py-3 font-semibold">Bill No.</th>
+                    <th className="px-5 py-3 font-semibold">Items Bought</th>
+                    <th className="px-5 py-3 font-semibold">Method</th>
+                    <th className="px-5 py-3 font-semibold">Status</th>
+                    <th className="px-5 py-3 font-semibold">Date &amp; Time</th>
+                    <th className="px-5 py-3 font-semibold">Total</th>
+                    <th className="px-5 py-3 font-semibold text-right">Receipt</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#EBE3D8]">
+                  {filteredBills.map((inv) => (
+                    <tr key={inv.id} className="hover:bg-[#FFF9F4] transition-colors">
+                      <td className="px-5 py-3 font-mono-num font-bold text-[#C2440F]">
+                        {inv.invoiceNumber}
+                      </td>
+                      <td className="px-5 py-3 text-[#0A1428]">
+                        {inv.lines.map((l) => `${l.qty}× ${l.name}`).join(', ')}
+                      </td>
+                      <td className="px-5 py-3 font-mono-num text-[11px] text-[#47526B]">
+                        {inv.payment.method === 'CASH'
+                          ? 'Cash'
+                          : inv.payment.method === 'UPI_RAZORPAY'
+                            ? 'UPI'
+                            : 'Card'}
+                      </td>
+                      <td className="px-5 py-3">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                            inv.status === 'RETURNED'
+                              ? 'bg-[#fdf2f2] text-[#b91c1c]'
+                              : inv.status === 'PARTIALLY_RETURNED'
+                                ? 'bg-[#fef3c7] text-[#b45309]'
+                                : 'bg-[#effaf4] text-[#157f5c]'
+                          }`}
+                        >
+                          {inv.status.replace('_', ' ')}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-[#47526B]">
+                        {new Date(inv.createdAt).toLocaleString()}
+                      </td>
+                      <td className="px-5 py-3 font-mono-num font-bold text-[#0A1428]">
+                        {formatINR(inv.grandTotalPaise)}
+                      </td>
+                      <td className="px-5 py-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => void handlePrint(inv)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3 py-1.5 text-[11px] font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors cursor-pointer"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          Print Bill
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
@@ -205,7 +262,7 @@ export const PaymentsRiskWorkspace: React.FC<PaymentsRiskWorkspaceProps> = ({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="max-w-lg w-full max-h-[92vh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] p-5 shadow-2xl space-y-4 animate-card-enter"
+              className="nex-scroll-touch max-w-lg w-full max-h-[90dvh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] p-4 sm:p-5 shadow-2xl space-y-4 animate-card-enter"
             >
               <div className="flex items-center justify-between">
                 <div>

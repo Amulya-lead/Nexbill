@@ -173,14 +173,14 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
   };
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-[#FCFAF7] text-[#0A1428] animate-page-enter">
+    <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden bg-[#FCFAF7] text-[#0A1428] animate-page-enter">
       <DesktopTitleBar title="NexBill Retail OS" />
 
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="nex-scroll-touch flex-1 min-h-0 overflow-y-auto">
         <div className="min-h-full grid grid-cols-1 lg:grid-cols-12">
           {/* Left 6 Cols: Sunlit Warm Linen Gallery Showcase */}
           <div
-            className="relative lg:col-span-6 p-7 sm:p-11 flex flex-col justify-between overflow-hidden border-b lg:border-b-0 lg:border-r border-[#E7DDD1]"
+            className="relative lg:col-span-6 p-5 sm:p-11 flex flex-col justify-between overflow-hidden border-b lg:border-b-0 lg:border-r border-[#E7DDD1]"
             style={{
               backgroundColor: '#FAF4EC',
               backgroundImage:
@@ -353,7 +353,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
 
           {/* Right 6 Cols: Lavish Porcelain Sanctuary Auth Stage */}
           <div
-            className="relative lg:col-span-6 flex items-center justify-center p-6 sm:p-10 overflow-hidden"
+            className="relative lg:col-span-6 flex items-center justify-center p-4 py-7 sm:p-10 overflow-hidden"
             style={{
               backgroundColor: '#FFFDFB',
               backgroundImage:
@@ -370,10 +370,10 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
               className="pointer-events-none absolute bottom-10 left-8 h-64 w-64 rounded-full bg-[#FAF0E6]/90 blur-3xl animate-aura-float"
             />
 
-            <div className="relative z-10 w-full max-w-[440px] rounded-[28px] border border-[#E7DCD0] bg-white/95 backdrop-blur-md shadow-[0_40px_90px_-34px_rgba(10,20,40,0.16),0_18px_40px_-22px_rgba(194,68,15,0.24)] ring-1 ring-white/80 overflow-hidden animate-editorial-item stagger-2">
+            <div className="relative z-10 w-full max-w-[440px] rounded-2xl sm:rounded-[28px] border border-[#E7DCD0] bg-white/95 backdrop-blur-md shadow-[0_40px_90px_-34px_rgba(10,20,40,0.16),0_18px_40px_-22px_rgba(194,68,15,0.24)] ring-1 ring-white/80 overflow-hidden animate-editorial-item stagger-2">
               <div className="h-2 w-full bg-gradient-to-r from-[#0A1428] via-[#C2440F] to-[#F29A63]" />
 
-              <div className="p-7 sm:p-9 space-y-6">
+              <div className="p-5 sm:p-9 space-y-5 sm:space-y-6">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#C2440F]">
@@ -522,7 +522,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({
 
                       <div className="space-y-1.5 text-xs">
                         <span className="block font-semibold text-[#0A1428]">Counter Terminal</span>
-                        <div className="grid grid-cols-4 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           {COUNTERS.map((ctr) => {
                             const active = selectedCounterId === ctr;
                             return (

@@ -248,41 +248,66 @@ export const DamagedStockWorkspace: React.FC<DamagedStockWorkspaceProps> = ({
             No damaged items reported yet in this branch.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[11px] uppercase tracking-wider text-[#47526B]">
-                <tr>
-                  <th className="px-5 py-3 font-semibold">Product</th>
-                  <th className="px-5 py-3 font-semibold">Damaged Qty</th>
-                  <th className="px-5 py-3 font-semibold">Loss Value</th>
-                  <th className="px-5 py-3 font-semibold">Reason</th>
-                  <th className="px-5 py-3 font-semibold">Date &amp; Time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EBE3D8]">
-                {branchReports.map((rep) => (
-                  <tr key={rep.id} className="hover:bg-[#FFF9F4]">
-                    <td className="px-5 py-3 font-bold text-[#0A1428]">
-                      {rep.productName}
-                      <span className="block font-mono-num text-[10px] font-normal text-[#47526B]">
-                        {rep.barcode}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 font-mono-num font-bold text-[#b91c1c]">
-                      -{rep.qtyDamaged}
-                    </td>
-                    <td className="px-5 py-3 font-mono-num font-bold text-[#C2440F]">
-                      {formatINR(rep.lossValuePaise)}
-                    </td>
-                    <td className="px-5 py-3 text-[#0A1428]">{rep.reason}</td>
-                    <td className="px-5 py-3 text-[#47526B]">
-                      {new Date(rep.createdAt).toLocaleString()}
-                    </td>
+          <>
+            <div className="md:hidden divide-y divide-[#EBE3D8]">
+              {branchReports.map((rep) => (
+                <div key={`mob-${rep.id}`} className="p-4 space-y-2 bg-white text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#0A1428] truncate">{rep.productName}</p>
+                      <p className="font-mono-num text-[10px] text-[#47526B]">{rep.barcode}</p>
+                    </div>
+                    <span className="font-mono-num font-bold text-[#b91c1c] shrink-0">
+                      -{rep.qtyDamaged} unit(s)
+                    </span>
+                  </div>
+                  <p className="text-[#0A1428]">{rep.reason}</p>
+                  <div className="flex items-center justify-between text-[11px] text-[#47526B] pt-1">
+                    <span>{new Date(rep.createdAt).toLocaleString()}</span>
+                    <span className="font-mono-num font-bold text-[#C2440F]">
+                      Loss {formatINR(rep.lossValuePaise)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[11px] uppercase tracking-wider text-[#47526B]">
+                  <tr>
+                    <th className="px-5 py-3 font-semibold">Product</th>
+                    <th className="px-5 py-3 font-semibold">Damaged Qty</th>
+                    <th className="px-5 py-3 font-semibold">Loss Value</th>
+                    <th className="px-5 py-3 font-semibold">Reason</th>
+                    <th className="px-5 py-3 font-semibold">Date &amp; Time</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#EBE3D8]">
+                  {branchReports.map((rep) => (
+                    <tr key={rep.id} className="hover:bg-[#FFF9F4]">
+                      <td className="px-5 py-3 font-bold text-[#0A1428]">
+                        {rep.productName}
+                        <span className="block font-mono-num text-[10px] font-normal text-[#47526B]">
+                          {rep.barcode}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 font-mono-num font-bold text-[#b91c1c]">
+                        -{rep.qtyDamaged}
+                      </td>
+                      <td className="px-5 py-3 font-mono-num font-bold text-[#C2440F]">
+                        {formatINR(rep.lossValuePaise)}
+                      </td>
+                      <td className="px-5 py-3 text-[#0A1428]">{rep.reason}</td>
+                      <td className="px-5 py-3 text-[#47526B]">
+                        {new Date(rep.createdAt).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

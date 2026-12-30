@@ -354,7 +354,12 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
               </button>
 
               {calendarOpen && (
-                <div className="absolute right-0 top-full z-50 mt-2 w-[330px] sm:w-[375px] max-h-[76vh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-white p-4 shadow-2xl space-y-4 animate-kpi-rise">
+                <>
+                  <div
+                    onClick={() => setCalendarOpen(false)}
+                    className="fixed inset-0 z-40 bg-[#0A1428]/40 backdrop-blur-xs sm:hidden"
+                  />
+                  <div className="nex-scroll-touch fixed inset-x-3 top-1/2 -translate-y-1/2 z-50 sm:translate-y-0 sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-[375px] max-h-[82dvh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-white p-4 shadow-2xl space-y-4 animate-kpi-rise">
                   <div className="flex items-center justify-between border-b border-[#EBE3D8] pb-2.5">
                     <span className="text-xs font-bold text-[#0A1428]">
                       Revenue Date &amp; Range Picker
@@ -565,7 +570,8 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
                       </div>
                     </div>
                   )}
-                </div>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -758,105 +764,178 @@ export const OverviewWorkspace: React.FC<OverviewWorkspaceProps> = ({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[10.5px] uppercase tracking-wider text-[#47526B]">
-                <tr>
-                  <th className="px-6 py-3 font-bold">Product</th>
-                  <th className="px-5 py-3 font-bold">Qty Bought</th>
-                  <th className="px-5 py-3 font-bold">Orders</th>
-                  <th className="px-5 py-3 font-bold">Avg Price</th>
-                  <th className="px-6 py-3 font-bold text-right">Revenue &amp; Share</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EBE3D8]">
-                {visibleProductsBought.map((item, idx) => {
-                  const shareWidth =
-                    topProductRevenue > 0
-                      ? Math.max(8, Math.round((item.revenuePaise / topProductRevenue) * 100))
-                      : 0;
-                  const shareOfTotal =
-                    totalRev > 0 ? Math.round((item.revenuePaise / totalRev) * 100) : 0;
-                  return (
-                    <tr
-                      key={item.productId}
-                      style={{ animationDelay: `${idx * 45}ms` }}
-                      className="group animate-row-slide hover:bg-gradient-to-r hover:from-[#FFF8F2] hover:to-transparent transition-all duration-150"
-                    >
-                      <td className="px-6 py-3.5">
-                        <div className="flex items-center gap-3.5">
-                          <span
-                            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono-num text-[10px] font-bold transition-transform duration-200 group-hover:scale-110 ${
-                              idx === 0
-                                ? 'bg-gradient-to-br from-[#C2440F] to-[#eb7a3c] text-white shadow-sm'
-                                : 'bg-[#FAF6F0] border border-[#EBE3D8] text-[#47526B]'
-                            }`}
-                          >
-                            {idx === 0 ? <Award className="h-3.5 w-3.5" /> : idx + 1}
-                          </span>
-                          <img
-                            src={resolveProductImage({
-                              name: item.name,
-                              imageUrl: item.imageUrl,
-                              category: item.category,
-                            })}
-                            alt={item.name}
-                            className={`h-11 w-12 rounded-xl border border-[#EBE3D8] bg-white shrink-0 shadow-2xs transition-transform duration-200 group-hover:scale-105 ${
-                              isPlaceholderArtUrl(item.imageUrl)
-                                ? 'object-cover'
-                                : 'object-contain p-1'
-                            }`}
-                          />
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-[#0A1428] text-[13px]">
-                                {item.name}
-                              </span>
-                              {idx === 0 && (
-                                <span className="rounded-full border border-[#F2CDB3] bg-[#FFF4EC] px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-[#C2440F]">
-                                  Top Seller
-                                </span>
-                              )}
-                            </div>
-                            <div className="font-mono-num text-[10px] text-[#47526B]">
-                              {item.sku} · {item.category}
-                            </div>
-                          </div>
+          <>
+            {/* Mobile Compact Product Cards */}
+            <div className="md:hidden divide-y divide-[#EBE3D8]">
+              {visibleProductsBought.map((item, idx) => {
+                const shareWidth =
+                  topProductRevenue > 0
+                    ? Math.max(8, Math.round((item.revenuePaise / topProductRevenue) * 100))
+                    : 0;
+                const shareOfTotal =
+                  totalRev > 0 ? Math.round((item.revenuePaise / totalRev) * 100) : 0;
+                return (
+                  <div key={`mob-${item.productId}`} className="p-4 space-y-2.5 bg-white">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono-num text-[10px] font-bold ${
+                            idx === 0
+                              ? 'bg-gradient-to-br from-[#C2440F] to-[#eb7a3c] text-white'
+                              : 'bg-[#FAF6F0] border border-[#EBE3D8] text-[#47526B]'
+                          }`}
+                        >
+                          {idx === 0 ? <Award className="h-3.5 w-3.5" /> : idx + 1}
+                        </span>
+                        <img
+                          src={resolveProductImage({
+                            name: item.name,
+                            imageUrl: item.imageUrl,
+                            category: item.category,
+                          })}
+                          alt={item.name}
+                          className={`h-10 w-10 rounded-lg border border-[#EBE3D8] bg-white shrink-0 ${
+                            isPlaceholderArtUrl(item.imageUrl) ? 'object-cover' : 'object-contain p-1'
+                          }`}
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold text-[#0A1428] text-xs truncate">{item.name}</p>
+                          <p className="font-mono-num text-[10px] text-[#47526B] truncate">
+                            {item.sku} · {item.category}
+                          </p>
                         </div>
-                      </td>
-                      <td className="px-5 py-3.5 font-mono-num font-bold text-[#0A1428]">
-                        {item.qtyBought}
-                      </td>
-                      <td className="px-5 py-3.5 font-mono-num text-[#47526B]">
-                        {item.ordersCount}
-                      </td>
-                      <td className="px-5 py-3.5 font-mono-num text-[#47526B]">
-                        {formatINR(item.avgUnitPaise)}
-                      </td>
-                      <td className="px-6 py-3.5 text-right">
-                        <div className="inline-flex flex-col items-end gap-1.5 min-w-[140px]">
-                          <div className="flex items-baseline gap-2">
-                            <span className="font-mono-num text-[10px] font-semibold text-[#647188]">
-                              {shareOfTotal}%
+                      </div>
+                      <span className="font-mono-num text-xs font-extrabold text-[#C2440F] shrink-0">
+                        {formatINR(item.revenuePaise)}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 rounded-lg bg-[#FAF6F0] px-3 py-1.5 font-mono-num text-[10.5px]">
+                      <div>
+                        <span className="text-[#47526B]">Qty:</span>{' '}
+                        <strong className="text-[#0A1428]">{item.qtyBought}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[#47526B]">Ord:</span>{' '}
+                        <strong className="text-[#0A1428]">{item.ordersCount}</strong>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[#47526B]">Share:</span>{' '}
+                        <strong className="text-[#C2440F]">{shareOfTotal}%</strong>
+                      </div>
+                    </div>
+
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#f5eae1]">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-[#C2440F] to-[#f08344]"
+                        style={{ width: `${shareWidth}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[10.5px] uppercase tracking-wider text-[#47526B]">
+                  <tr>
+                    <th className="px-6 py-3 font-bold">Product</th>
+                    <th className="px-5 py-3 font-bold">Qty Bought</th>
+                    <th className="px-5 py-3 font-bold">Orders</th>
+                    <th className="px-5 py-3 font-bold">Avg Price</th>
+                    <th className="px-6 py-3 font-bold text-right">Revenue &amp; Share</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EBE3D8]">
+                  {visibleProductsBought.map((item, idx) => {
+                    const shareWidth =
+                      topProductRevenue > 0
+                        ? Math.max(8, Math.round((item.revenuePaise / topProductRevenue) * 100))
+                        : 0;
+                    const shareOfTotal =
+                      totalRev > 0 ? Math.round((item.revenuePaise / totalRev) * 100) : 0;
+                    return (
+                      <tr
+                        key={item.productId}
+                        style={{ animationDelay: `${idx * 45}ms` }}
+                        className="group animate-row-slide hover:bg-gradient-to-r hover:from-[#FFF8F2] hover:to-transparent transition-all duration-150"
+                      >
+                        <td className="px-6 py-3.5">
+                          <div className="flex items-center gap-3.5">
+                            <span
+                              className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono-num text-[10px] font-bold transition-transform duration-200 group-hover:scale-110 ${
+                                idx === 0
+                                  ? 'bg-gradient-to-br from-[#C2440F] to-[#eb7a3c] text-white shadow-sm'
+                                  : 'bg-[#FAF6F0] border border-[#EBE3D8] text-[#47526B]'
+                              }`}
+                            >
+                              {idx === 0 ? <Award className="h-3.5 w-3.5" /> : idx + 1}
                             </span>
-                            <span className="font-mono-num text-[13px] font-extrabold text-[#C2440F]">
-                              {formatINR(item.revenuePaise)}
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#f5eae1]">
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-[#C2440F] to-[#f08344] animate-bar-grow transition-all duration-700"
-                              style={{ width: `${shareWidth}%` }}
+                            <img
+                              src={resolveProductImage({
+                                name: item.name,
+                                imageUrl: item.imageUrl,
+                                category: item.category,
+                              })}
+                              alt={item.name}
+                              className={`h-11 w-12 rounded-xl border border-[#EBE3D8] bg-white shrink-0 shadow-2xs transition-transform duration-200 group-hover:scale-105 ${
+                                isPlaceholderArtUrl(item.imageUrl)
+                                  ? 'object-cover'
+                                  : 'object-contain p-1'
+                              }`}
                             />
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-[#0A1428] text-[13px]">
+                                  {item.name}
+                                </span>
+                                {idx === 0 && (
+                                  <span className="rounded-full border border-[#F2CDB3] bg-[#FFF4EC] px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider text-[#C2440F]">
+                                    Top Seller
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-mono-num text-[10px] text-[#47526B]">
+                                {item.sku} · {item.category}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td className="px-5 py-3.5 font-mono-num font-bold text-[#0A1428]">
+                          {item.qtyBought}
+                        </td>
+                        <td className="px-5 py-3.5 font-mono-num text-[#47526B]">
+                          {item.ordersCount}
+                        </td>
+                        <td className="px-5 py-3.5 font-mono-num text-[#47526B]">
+                          {formatINR(item.avgUnitPaise)}
+                        </td>
+                        <td className="px-6 py-3.5 text-right">
+                          <div className="inline-flex flex-col items-end gap-1.5 min-w-[140px]">
+                            <div className="flex items-baseline gap-2">
+                              <span className="font-mono-num text-[10px] font-semibold text-[#647188]">
+                                {shareOfTotal}%
+                              </span>
+                              <span className="font-mono-num text-[13px] font-extrabold text-[#C2440F]">
+                                {formatINR(item.revenuePaise)}
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[#f5eae1]">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-[#C2440F] to-[#f08344] animate-bar-grow transition-all duration-700"
+                                style={{ width: `${shareWidth}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

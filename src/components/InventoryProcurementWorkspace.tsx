@@ -394,6 +394,130 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
     }
   };
 
+  const renderProductEditBox = (p: Product) => (
+    <div className="rounded-xl border border-[#F2CDB3] bg-white p-3.5 sm:p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#C2440F]">
+            Edit Stock Quantity &amp; Pricing
+          </span>
+          <h4 className="text-sm font-bold text-[#0A1428]">
+            {p.name} · Current Stock: {p.stockQty} {p.unit}
+          </h4>
+        </div>
+        <button
+          type="button"
+          onClick={() => setEditingProductId(null)}
+          className="rounded-lg border border-[#EBE3D8] p-1 text-[#47526B] hover:text-[#0A1428] cursor-pointer"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+        <div>
+          <label className="block font-semibold text-[#0A1428]">
+            Restock / Change Qty
+            <input
+              type="number"
+              value={editRestockDelta}
+              onChange={(e) => setEditRestockDelta(e.target.value)}
+              placeholder="e.g. 25 or -5"
+              className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
+            />
+          </label>
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {[5, 10, 25, 50, 100].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setEditRestockDelta(String(preset))}
+                className={`rounded border px-2 py-0.5 font-mono-num text-[10px] font-bold cursor-pointer ${
+                  editRestockDelta === String(preset)
+                    ? 'border-[#C2440F] bg-[#C2440F] text-white'
+                    : 'border-[#EBE3D8] bg-[#FAF6F0] text-[#0A1428] hover:border-[#C2440F]'
+                }`}
+              >
+                +{preset}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label className="block font-semibold text-[#0A1428]">
+          Selling Price (₹)
+          <input
+            type="number"
+            min={0.5}
+            step="0.01"
+            value={editSellRupees}
+            onChange={(e) => setEditSellRupees(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
+          />
+        </label>
+
+        <label className="block font-semibold text-[#0A1428]">
+          MRP (₹)
+          <input
+            type="number"
+            min={0.5}
+            step="0.01"
+            value={editMrpRupees}
+            onChange={(e) => setEditMrpRupees(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
+          />
+        </label>
+
+        <div>
+          <span className="block font-semibold text-[#0A1428]">GST Slab (%)</span>
+          <div className="mt-1 flex gap-1.5">
+            {([0, 5, 12, 18] as const).map((slab) => (
+              <button
+                key={slab}
+                type="button"
+                onClick={() => setEditGstRate(slab)}
+                className={`flex-1 rounded-lg border py-1.5 font-mono-num text-[11px] font-bold cursor-pointer ${
+                  editGstRate === slab
+                    ? 'border-[#C2440F] bg-[#C2440F] text-white'
+                    : 'border-[#EBE3D8] bg-[#FAF6F0] text-[#0A1428]'
+                }`}
+              >
+                {slab}%
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EBE3D8]">
+        <span className="font-mono-num text-[11px] text-[#47526B]">
+          Resulting Stock:{' '}
+          <strong className="text-[#0A1428]">
+            {Math.max(0, p.stockQty + Math.trunc(Number(editRestockDelta || '0')))}
+          </strong>{' '}
+          · Price:{' '}
+          <strong className="text-[#C2440F]">₹{(Number(editSellRupees) || 0).toFixed(2)}</strong>
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setEditingProductId(null)}
+            className="rounded-lg border border-[#EBE3D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#47526B] cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSaveProductEdit(p)}
+            className="btn-burnt rounded-lg px-4 py-1.5 text-xs font-semibold cursor-pointer"
+          >
+            Save Stock &amp; Price
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-5">
       <div className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF1E4] border-l-4 border-l-[#C2440F] p-5 sm:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between shadow-[0_18px_40px_-24px_rgba(10,20,40,0.18)] animate-kpi-rise">
@@ -707,12 +831,12 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                   </div>
                 </div>
 
-                {/* Category Filter Pills */}
-                <div className="flex flex-wrap items-center gap-1.5">
+                {/* Category Filter Pills (Swipeable on Phone, Wrapping on Tablet+) */}
+                <div className="nex-no-scrollbar nex-scroll-touch flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto pb-0.5">
                   <button
                     type="button"
                     onClick={() => setSelectedCategoryFilter('ALL')}
-                    className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                       selectedCategoryFilter === 'ALL'
                         ? 'border-[#C2440F] bg-[#C2440F] text-white shadow-2xs'
                         : 'border-[#dfd5ca] bg-white text-[#47526B] hover:border-[#C2440F]'
@@ -727,7 +851,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                         key={cat}
                         type="button"
                         onClick={() => setSelectedCategoryFilter(cat)}
-                        className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                        className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                           selectedCategoryFilter === cat
                             ? 'border-[#C2440F] bg-[#C2440F] text-white shadow-2xs'
                             : 'border-[#dfd5ca] bg-white text-[#47526B] hover:border-[#C2440F]'
@@ -738,7 +862,167 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                     ))}
                 </div>
               </div>
-              <div className="overflow-x-auto">
+              {/* Mobile Friendly Grouped Product Cards */}
+              <div className="md:hidden divide-y divide-[#eee7df]">
+                {groupedByCategory.map((group) => (
+                  <div key={`mob-grp-${group.category}`} className="bg-white">
+                    <div className="flex items-center justify-between bg-[#FFF8F2] border-y border-[#F2CDB3]/60 px-4 py-2">
+                      <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#C2440F]">
+                        {group.category}
+                      </span>
+                      <span className="font-mono-num text-[11px] font-semibold text-[#47526B]">
+                        {group.items.length} item(s)
+                      </span>
+                    </div>
+                    <div className="divide-y divide-[#eee7df]">
+                      {group.items.map((p) => {
+                        const low = p.stockQty <= p.reorderLevel;
+                        return (
+                          <div key={`mob-${p.id}`} className="p-4 space-y-3">
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <img
+                                  src={resolveProductImage(p)}
+                                  alt={p.name}
+                                  className={`h-11 w-12 rounded-lg border border-[#eee7df] shrink-0 ${
+                                    isPlaceholderArtUrl(p.imageUrl)
+                                      ? 'object-cover'
+                                      : 'object-contain bg-white p-0.5'
+                                  }`}
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-bold text-xs text-[#071226] truncate">
+                                    {p.name}
+                                  </div>
+                                  <div className="font-mono-num text-[10.5px] text-[#4E5968]">
+                                    {p.barcode}
+                                  </div>
+                                  {isDarkStore && connectedApps.length > 0 && (
+                                    <div className="mt-1 flex flex-wrap gap-1">
+                                      {p.stockQty <= 0 ? (
+                                        <span className="rounded bg-[#fef2f2] border border-[#f5c2c2] px-1.5 py-0.5 text-[9.5px] font-bold text-[#b91c1c]">
+                                          Auto-Paused on {connectedApps.length} Interface(s)
+                                        </span>
+                                      ) : (
+                                        connectedApps.slice(0, 2).map((app) => (
+                                          <span
+                                            key={app.id}
+                                            className="rounded bg-[#FFF4EC] border border-[#F2CDB3] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#C2440F]"
+                                          >
+                                            Linked · {app.interfaceName}
+                                          </span>
+                                        ))
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="text-right shrink-0">
+                                <div className="font-mono-num text-xs font-bold text-[#071226]">
+                                  {formatINR(p.sellingPricePaise)}
+                                </div>
+                                <div className="font-mono-num text-[10px] text-[#647188]">
+                                  GST {p.gstRatePct}%
+                                </div>
+                                <span
+                                  className={`mt-1 inline-block rounded px-2 py-0.5 text-[10px] font-bold ${
+                                    low
+                                      ? 'bg-[#fef3c7] text-[#b45309]'
+                                      : 'bg-[#ecfdf5] text-[#157f5c]'
+                                  }`}
+                                >
+                                  {low ? 'Low Stock' : 'In Stock'}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <div className="inline-flex items-center gap-1 rounded-lg border border-[#dfd5ca] bg-[#faf7f2] px-2 py-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdjust(p.id, -1)}
+                                  aria-label={`Decrease mobile stock for ${p.name}`}
+                                  className="rounded p-1 hover:bg-white text-[#071226] cursor-pointer"
+                                >
+                                  <Minus className="h-3.5 w-3.5" />
+                                </button>
+                                <span className="font-mono-num text-sm font-extrabold text-[#071226] min-w-[2.6ch] text-center">
+                                  {p.stockQty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickAdjust(p.id, 1)}
+                                  aria-label={`Increase mobile stock for ${p.name}`}
+                                  className="rounded p-1 hover:bg-white text-[#bf430a] cursor-pointer"
+                                >
+                                  <Plus className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+
+                              <div className="inline-flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  aria-label={`Mobile restock quantity for ${p.name}`}
+                                  value={restockDraftById[p.id] ?? '10'}
+                                  onChange={(e) =>
+                                    setRestockDraftById((prev) => ({
+                                      ...prev,
+                                      [p.id]: e.target.value,
+                                    }))
+                                  }
+                                  className="w-12 rounded-lg border border-[#dfd5ca] bg-white px-2 py-1.5 font-mono-num text-xs font-bold text-[#071226]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleCustomRestock(p)}
+                                  className="rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-2.5 py-1.5 text-[11px] font-semibold text-[#C2440F] cursor-pointer"
+                                >
+                                  +Restock
+                                </button>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditRow(p)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0A1428] cursor-pointer"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  Edit
+                                </button>
+                                {confirmDeleteId === p.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteProduct(p.id, p.name)}
+                                    className="rounded-lg bg-[#b91c1c] px-2.5 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                                  >
+                                    Confirm
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(p.id)}
+                                    aria-label={`Delete ${p.name}`}
+                                    className="inline-flex items-center justify-center rounded-lg border border-[#f2c9c9] bg-white p-1.5 text-[#b91c1c] cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {editingProductId === p.id && renderProductEditBox(p)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[#FAF6F0] border-b border-[#EBE3D8] text-[11px] uppercase tracking-wider text-[#47526B]">
                     <tr>
@@ -923,132 +1207,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                         {editingProductId === p.id && (
                           <tr className="bg-[#FAF6F0]">
                             <td colSpan={6} className="px-5 py-4 border-t border-[#EBE3D8]">
-                              <div className="rounded-xl border border-[#F2CDB3] bg-white p-4 space-y-3">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div>
-                                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#C2440F]">
-                                      Edit Stock Quantity &amp; Pricing
-                                    </span>
-                                    <h4 className="text-sm font-bold text-[#0A1428]">
-                                      {p.name} · Current Stock: {p.stockQty} {p.unit}
-                                    </h4>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingProductId(null)}
-                                    className="rounded-lg border border-[#EBE3D8] p-1 text-[#47526B] hover:text-[#0A1428] cursor-pointer"
-                                  >
-                                    <X className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-                                  <div>
-                                    <label className="block font-semibold text-[#0A1428]">
-                                      Restock / Change Qty
-                                      <input
-                                        type="number"
-                                        value={editRestockDelta}
-                                        onChange={(e) => setEditRestockDelta(e.target.value)}
-                                        placeholder="e.g. 25 or -5"
-                                        className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
-                                      />
-                                    </label>
-                                    <div className="mt-1.5 flex flex-wrap gap-1">
-                                      {[5, 10, 25, 50, 100].map((preset) => (
-                                        <button
-                                          key={preset}
-                                          type="button"
-                                          onClick={() => setEditRestockDelta(String(preset))}
-                                          className={`rounded border px-2 py-0.5 font-mono-num text-[10px] font-bold cursor-pointer ${
-                                            editRestockDelta === String(preset)
-                                              ? 'border-[#C2440F] bg-[#C2440F] text-white'
-                                              : 'border-[#EBE3D8] bg-[#FAF6F0] text-[#0A1428] hover:border-[#C2440F]'
-                                          }`}
-                                        >
-                                          +{preset}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-
-                                  <label className="block font-semibold text-[#0A1428]">
-                                    Selling Price (₹)
-                                    <input
-                                      type="number"
-                                      min={0.5}
-                                      step="0.01"
-                                      value={editSellRupees}
-                                      onChange={(e) => setEditSellRupees(e.target.value)}
-                                      className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
-                                    />
-                                  </label>
-
-                                  <label className="block font-semibold text-[#0A1428]">
-                                    MRP (₹)
-                                    <input
-                                      type="number"
-                                      min={0.5}
-                                      step="0.01"
-                                      value={editMrpRupees}
-                                      onChange={(e) => setEditMrpRupees(e.target.value)}
-                                      className="mt-1 w-full rounded-lg border border-[#EBE3D8] bg-white px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
-                                    />
-                                  </label>
-
-                                  <div>
-                                    <span className="block font-semibold text-[#0A1428]">GST Slab (%)</span>
-                                    <div className="mt-1 flex gap-1.5">
-                                      {([0, 5, 12, 18] as const).map((slab) => (
-                                        <button
-                                          key={slab}
-                                          type="button"
-                                          onClick={() => setEditGstRate(slab)}
-                                          className={`flex-1 rounded-lg border py-1.5 font-mono-num text-[11px] font-bold cursor-pointer ${
-                                            editGstRate === slab
-                                              ? 'border-[#C2440F] bg-[#C2440F] text-white'
-                                              : 'border-[#EBE3D8] bg-[#FAF6F0] text-[#0A1428]'
-                                          }`}
-                                        >
-                                          {slab}%
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EBE3D8]">
-                                  <span className="font-mono-num text-[11px] text-[#47526B]">
-                                    Resulting Stock:{' '}
-                                    <strong className="text-[#0A1428]">
-                                      {Math.max(
-                                        0,
-                                        p.stockQty + Math.trunc(Number(editRestockDelta || '0')),
-                                      )}
-                                    </strong>{' '}
-                                    · Price:{' '}
-                                    <strong className="text-[#C2440F]">
-                                      ₹{(Number(editSellRupees) || 0).toFixed(2)}
-                                    </strong>
-                                  </span>
-                                  <div className="flex items-center gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingProductId(null)}
-                                      className="rounded-lg border border-[#EBE3D8] bg-white px-3 py-1.5 text-xs font-semibold text-[#47526B] cursor-pointer"
-                                    >
-                                      Cancel
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSaveProductEdit(p)}
-                                      className="btn-burnt rounded-lg px-4 py-1.5 text-xs font-semibold cursor-pointer"
-                                    >
-                                      Save Stock &amp; Price
-                                    </button>
-                                  </div>
-                                </div>
-                              </div>
+                              {renderProductEditBox(p)}
                             </td>
                           </tr>
                         )}
@@ -1138,7 +1297,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                   No stock movements recorded today ({todayKey}) yet. Past dates are archived as PDF backups below.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="nex-scroll-touch overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#f8f5f0] text-[11px] uppercase tracking-wider text-[#647188]">
                       <tr>
@@ -1401,7 +1560,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] p-5 sm:p-6 shadow-2xl space-y-4 animate-card-enter"
+            className="nex-scroll-touch w-full max-w-3xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] p-4 sm:p-6 shadow-2xl space-y-4 animate-card-enter"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1470,7 +1629,7 @@ export const InventoryProcurementWorkspace: React.FC<InventoryProcurementWorkspa
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
+                <div className="nex-scroll-touch overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="border-y border-[#0A1428]/20 bg-[#FAF6F0] text-[10px] uppercase tracking-wider text-[#47526B]">
                       <tr>

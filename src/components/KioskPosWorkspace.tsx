@@ -249,14 +249,14 @@ export const KioskPosWorkspace: React.FC<KioskPosWorkspaceProps> = ({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Touch-Friendly Visual Menu Grid */}
         <div className="lg:col-span-8 space-y-4">
-          <div className="nex-panel bg-white p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap gap-1.5">
+          <div className="nex-panel bg-white p-3.5 sm:p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="nex-no-scrollbar nex-scroll-touch flex items-center flex-nowrap sm:flex-wrap gap-1.5 overflow-x-auto pb-0.5">
               {categories.map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setSelectedCategory(cat)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                  className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                     selectedCategory === cat
                       ? 'border-[#C2440F] bg-[#C2440F] text-white shadow-xs'
                       : 'border-[#EBE3D8] bg-[#FAF6F0] text-[#47526B] hover:border-[#C2440F]/50 hover:text-[#0A1428]'
@@ -288,7 +288,7 @@ export const KioskPosWorkspace: React.FC<KioskPosWorkspaceProps> = ({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-3">
               {filteredProducts.map((prod) => {
                 const inCartQty = cart.find((i) => i.productId === prod.id)?.qty ?? 0;
                 const out = prod.stockQty <= 0;
@@ -429,7 +429,7 @@ export const KioskPosWorkspace: React.FC<KioskPosWorkspaceProps> = ({
                   Tap items on the menu to start a new kiosk order.
                 </div>
               ) : (
-                <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                <div className="nex-scroll-touch space-y-2.5 max-h-64 overflow-y-auto pr-1">
                   {cart.map((item) => (
                     <div
                       key={item.productId}

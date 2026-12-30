@@ -641,7 +641,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
           <button
             type="button"
             onClick={() => setIsBillOpen(true)}
-            className="btn-burnt nex-press rounded-xl px-4.5 py-2.5 text-xs font-semibold inline-flex items-center gap-2.5 shrink-0 shadow-[0_10px_24px_-10px_rgba(194,68,15,0.6)] cursor-pointer"
+            className="btn-burnt nex-press w-full sm:w-auto justify-between sm:justify-start rounded-xl px-4.5 py-2.5 text-xs font-semibold inline-flex items-center gap-2.5 shrink-0 shadow-[0_10px_24px_-10px_rgba(194,68,15,0.6)] cursor-pointer"
           >
             <ShoppingBag className="h-4 w-4" />
             <span>Customer Bill</span>
@@ -670,11 +670,11 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
               value={scanInput}
               onChange={(e) => setScanInput(e.target.value)}
               placeholder="Scan barcode with scanner machine and press Enter to add to order..."
-              className="w-full rounded-xl border border-[#EBE3D8] bg-[#FCFAF7] py-2.5 pl-12 pr-32 text-xs sm:text-sm text-[#0A1428] placeholder:text-[#47526B] focus:border-[#C2440F] focus:bg-white focus:ring-4 focus:ring-[#C2440F]/10 focus:outline-none transition-all"
+              className="w-full rounded-xl border border-[#EBE3D8] bg-[#FCFAF7] py-2.5 pl-12 pr-9 sm:pr-32 text-xs sm:text-sm text-[#0A1428] placeholder:text-[#47526B] focus:border-[#C2440F] focus:bg-white focus:ring-4 focus:ring-[#C2440F]/10 focus:outline-none transition-all"
             />
-            <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1.5 rounded-full border border-[#b9decb] bg-[#effaf4] px-2.5 py-0.5 text-[10px] font-semibold text-[#157f5c]">
+            <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex items-center gap-1.5 rounded-full border border-[#b9decb] bg-[#effaf4] px-2 sm:px-2.5 py-0.5 text-[10px] font-semibold text-[#157f5c]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#157f5c] animate-pulse" />
-              Scanner Ready
+              <span className="hidden sm:inline">Scanner Ready</span>
             </span>
           </form>
         ) : (
@@ -701,7 +701,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
               />
 
               {manualFocused && (
-                <div className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-72 overflow-y-auto rounded-xl border border-[#E6DAD0] bg-white p-1.5 shadow-2xl animate-card-enter">
+                <div className="nex-scroll-touch absolute left-0 right-0 top-full z-50 mt-1.5 max-h-[45dvh] overflow-y-auto rounded-xl border border-[#E6DAD0] bg-white p-1.5 shadow-2xl animate-card-enter">
                   {manualMatches.length > 0 ? (
                     manualMatches.map((sug) => (
                       <button
@@ -783,7 +783,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
 
               <button
                 type="submit"
-                className="btn-burnt rounded-xl px-4 py-2.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                className="btn-burnt flex-1 sm:flex-none justify-center rounded-xl px-4 py-2.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add to Order
@@ -1252,7 +1252,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="h-full w-full max-w-[440px] bg-white border-l border-[#EBE3D8] shadow-2xl flex flex-col justify-between animate-drawer-in"
+            className="h-[100dvh] w-full sm:max-w-[440px] bg-white border-l border-[#EBE3D8] shadow-2xl flex flex-col justify-between animate-drawer-in pb-[env(safe-area-inset-bottom)]"
           >
             {/* Pinned Drawer Header */}
             <div className="shrink-0 bg-[#FFF8F2] px-5 py-4 flex items-center justify-between border-b border-[#EBE3D8]">
@@ -1277,7 +1277,7 @@ export const PosTerminalWorkspace: React.FC<PosTerminalWorkspaceProps> = ({
             </div>
 
             {/* Scrollable Cart Items + Receipt Preview */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+            <div className="nex-scroll-touch flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
               {cart.length === 0 ? (
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-dashed border-[#EBE3D8] bg-[#FAF6F0]/60 py-10 px-4 text-center">

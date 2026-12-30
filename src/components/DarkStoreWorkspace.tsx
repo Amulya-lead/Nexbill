@@ -693,11 +693,11 @@ export const DarkStoreWorkspace: React.FC<DarkStoreWorkspaceProps> = ({
           </p>
         </div>
 
-        <div className="relative flex flex-wrap items-center gap-2.5 shrink-0">
+        <div className="relative flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={() => setShowChannelModal(true)}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#E6DAD0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0A1428] shadow-2xs hover:border-[#C2440F] hover:text-[#C2440F] transition-all cursor-pointer"
+            className="flex-1 sm:flex-none justify-center inline-flex items-center gap-2 rounded-xl border border-[#E6DAD0] bg-white px-3.5 sm:px-4 py-2.5 text-xs font-semibold text-[#0A1428] shadow-2xs hover:border-[#C2440F] hover:text-[#C2440F] transition-all cursor-pointer"
           >
             <Webhook className="h-4 w-4 text-[#C2440F]" />
             2-Way Interfaces ({channels.length})
@@ -707,7 +707,7 @@ export const DarkStoreWorkspace: React.FC<DarkStoreWorkspaceProps> = ({
             type="button"
             disabled={isPushingSync || channels.length === 0}
             onClick={() => void handleManualPushTwoWaySync()}
-            className="inline-flex items-center gap-2 rounded-xl border border-[#F2CDB3] bg-[#FFF4EC] px-4 py-2.5 text-xs font-semibold text-[#C2440F] shadow-2xs hover:bg-[#C2440F] hover:text-white transition-all cursor-pointer disabled:opacity-50"
+            className="flex-1 sm:flex-none justify-center inline-flex items-center gap-2 rounded-xl border border-[#F2CDB3] bg-[#FFF4EC] px-3.5 sm:px-4 py-2.5 text-xs font-semibold text-[#C2440F] shadow-2xs hover:bg-[#C2440F] hover:text-white transition-all cursor-pointer disabled:opacity-50"
           >
             <Send className={`h-3.5 w-3.5 ${isPushingSync ? 'animate-pulse' : ''}`} />
             {isPushingSync ? 'Syncing...' : 'Push 2-Way Sync'}
@@ -717,7 +717,7 @@ export const DarkStoreWorkspace: React.FC<DarkStoreWorkspaceProps> = ({
             type="button"
             disabled={isFetchingOrders}
             onClick={() => void handleFetchFromConnectedApps()}
-            className="btn-burnt inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold shadow-[0_10px_24px_-10px_rgba(194,68,15,0.65)] hover:-translate-y-0.5 transition-all cursor-pointer disabled:opacity-60"
+            className="btn-burnt w-full sm:w-auto justify-center inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold shadow-[0_10px_24px_-10px_rgba(194,68,15,0.65)] hover:-translate-y-0.5 transition-all cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className={`h-4 w-4 ${isFetchingOrders ? 'animate-spin' : ''}`} />
             {isFetchingOrders ? 'Fetching Orders...' : 'Fetch Orders'}
@@ -1078,7 +1078,7 @@ export const DarkStoreWorkspace: React.FC<DarkStoreWorkspaceProps> = ({
               </div>
 
               {/* 5-Step Fulfillment Progress Tracker */}
-              <div className="grid grid-cols-5 gap-1.5 rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-2">
+              <div className="grid grid-cols-5 gap-1 sm:gap-1.5 rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-1.5 sm:p-2">
                 {(
                   [
                     { id: 'NEW', label: 'Inbound' },
@@ -1094,7 +1094,7 @@ export const DarkStoreWorkspace: React.FC<DarkStoreWorkspaceProps> = ({
                   return (
                     <div
                       key={step.id}
-                      className={`rounded-lg py-1.5 px-1 text-center text-[10px] font-bold transition-all duration-300 ${
+                      className={`rounded-lg py-1.5 px-0.5 sm:px-1 text-center text-[9px] sm:text-[10px] font-bold transition-all duration-300 truncate ${
                         done
                           ? idx === currentIdx
                             ? 'bg-gradient-to-r from-[#C2440F] to-[#E26832] text-white shadow-[0_6px_16px_-6px_rgba(194,68,15,0.65)] ring-1 ring-white/30'
@@ -1318,7 +1318,7 @@ export const DarkStoreWorkspace: React.FC<DarkStoreWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl rounded-2xl border border-[#EBE3D8] bg-white p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto animate-card-enter"
+            className="nex-scroll-touch w-full max-w-3xl rounded-2xl border border-[#EBE3D8] bg-white p-4 sm:p-6 shadow-2xl space-y-4 sm:space-y-5 max-h-[90dvh] overflow-y-auto animate-card-enter"
           >
             <div className="flex items-center justify-between border-b border-[#EBE3D8] pb-3">
               <div>
@@ -1701,7 +1701,7 @@ export const DarkStoreWorkspace: React.FC<DarkStoreWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-lg w-full max-h-[92vh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] p-5 shadow-2xl space-y-4 animate-card-enter"
+            className="nex-scroll-touch max-w-lg w-full max-h-[90dvh] overflow-y-auto rounded-2xl border border-[#EBE3D8] bg-[#FAF6F0] p-4 sm:p-5 shadow-2xl space-y-4 animate-card-enter"
           >
             <div className="flex items-center justify-between">
               <div>

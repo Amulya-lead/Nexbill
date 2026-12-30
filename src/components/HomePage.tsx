@@ -389,10 +389,10 @@ export const HomePage: React.FC<HomePageProps> = ({
   const proverb = RETAIL_PROVERBS[proverbIdx % RETAIL_PROVERBS.length];
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-[#FCFAF7] text-[#0A1428]">
+    <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden bg-[#FCFAF7] text-[#0A1428]">
       <DesktopTitleBar title="NexBill Retail OS" />
 
-      <div ref={pageScrollRef} className="relative flex-1 min-h-0 overflow-y-auto scroll-smooth">
+      <div ref={pageScrollRef} className="nex-scroll-touch relative flex-1 min-h-0 overflow-y-auto scroll-smooth">
         {/* Subtle 2% paper grain film across warm sunlit linen */}
         <div
           aria-hidden="true"
@@ -408,10 +408,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                 : 'border-[#ECE2D6]/90 bg-[#FCFAF7]/80 backdrop-blur-md'
             }`}
           >
-            <div className="mx-auto flex max-w-[1240px] items-center justify-between px-6 py-3.5 md:px-10">
+            <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-2 px-4 py-3 sm:px-6 sm:py-3.5 md:px-10">
               <NexBillBrand variant="full" size="md" />
 
-              <div className="flex items-center gap-7">
+              <div className="flex items-center gap-3 md:gap-7 shrink-0">
                 <nav className="hidden md:flex items-center gap-7 text-xs font-semibold text-[#47526B]">
                   {(
                     [
@@ -442,22 +442,23 @@ export const HomePage: React.FC<HomePageProps> = ({
                   })}
                 </nav>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2 sm:gap-2.5">
                   {!isDesktopApp && (
                     <button
                       type="button"
                       onClick={() => setShowDownloadModal(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6DAD0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0A1428] shadow-2xs hover:border-[#C2440F] hover:text-[#C2440F] transition-all cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6DAD0] bg-white px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-[#0A1428] shadow-2xs hover:border-[#C2440F] hover:text-[#C2440F] transition-all cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5 text-[#C2440F]" />
-                      Desktop App
+                      <span className="hidden sm:inline">Desktop App</span>
+                      <span className="sm:hidden">App</span>
                     </button>
                   )}
 
                   <button
                     type="button"
                     onClick={onOpenSignIn}
-                    className="btn-burnt group inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer"
+                    className="btn-burnt group inline-flex items-center gap-1.5 sm:gap-2 rounded-lg px-3 sm:px-4 py-2 text-xs font-semibold cursor-pointer"
                   >
                     <LogIn className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
                     Sign In
@@ -480,7 +481,11 @@ export const HomePage: React.FC<HomePageProps> = ({
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#FCFAF7]/88 via-[#FCFAF7]/78 to-[#FCFAF7]/90 md:bg-none"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 hidden md:block"
               style={{
                 background:
                   'linear-gradient(95deg, rgba(252,250,247,0.97) 0%, rgba(252,250,247,0.90) 34%, rgba(252,250,247,0.34) 51%, rgba(252,250,247,0.0) 68%)',
@@ -491,7 +496,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               className="pointer-events-none absolute -left-24 top-16 h-96 w-96 rounded-full bg-[#F29A63]/16 blur-3xl animate-ambient-drift"
             />
 
-            <div className="relative z-10 mx-auto max-w-[1240px] w-full px-6 py-16 md:px-10 md:py-24">
+            <div className="relative z-10 mx-auto max-w-[1240px] w-full px-4 py-12 sm:px-6 sm:py-16 md:px-10 md:py-24">
               <div className="max-w-[600px] space-y-6">
                 <div className="inline-flex items-center gap-2.5 animate-editorial-item">
                   <span className="h-[1.5px] w-6 bg-[#C2440F]" />
@@ -1339,7 +1344,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           aria-labelledby="demo-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1428]/55 backdrop-blur-xs p-4 animate-backdrop-fade"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#E6DAD0] bg-[#FCFAF7] p-6 md:p-7 shadow-2xl space-y-5 animate-card-enter">
+          <div className="nex-scroll-touch w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-[#E6DAD0] bg-[#FCFAF7] p-5 sm:p-6 md:p-7 shadow-2xl space-y-5 animate-card-enter">
             <div className="flex items-start justify-between gap-4 border-b border-[#EBE3D8] pb-4">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#C2440F]">
@@ -1434,7 +1439,7 @@ export const HomePage: React.FC<HomePageProps> = ({
           aria-labelledby="download-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0A1428]/55 backdrop-blur-xs p-4 animate-backdrop-fade"
         >
-          <div className="w-full max-w-xl rounded-2xl border border-[#E6DAD0] bg-white p-6 md:p-7 shadow-2xl space-y-5 animate-card-enter">
+          <div className="nex-scroll-touch w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-[#E6DAD0] bg-white p-5 sm:p-6 md:p-7 shadow-2xl space-y-5 animate-card-enter">
             <div className="flex items-start justify-between gap-4 border-b border-[#EBE3D8] pb-4">
               <div className="flex items-center gap-3.5">
                 <img

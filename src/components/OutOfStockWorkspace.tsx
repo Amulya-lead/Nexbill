@@ -368,7 +368,70 @@ export const OutOfStockWorkspace: React.FC<OutOfStockWorkspaceProps> = ({
             </h3>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Low Stock Cards */}
+          <div className="md:hidden divide-y divide-[#EBE3D8] border-t border-[#EBE3D8]">
+            {lowStockItems.map((prod) => {
+              const chosenQty = getChosenQty(prod.id);
+              const draftVal = restockDraftById[prod.id] ?? '25';
+              return (
+                <div key={`mob-low-${prod.id}`} className="py-4 space-y-3 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#0A1428] truncate">{prod.name}</p>
+                      <p className="font-mono-num text-[10.5px] text-[#47526B]">
+                        {prod.barcode} · {formatINR(prod.sellingPricePaise)} · GST {prod.gstRatePct}%
+                      </p>
+                    </div>
+                    <span className="font-mono-num font-bold text-[#b45309] shrink-0">
+                      {prod.stockQty} left
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        aria-label={`Mobile restock quantity for ${prod.name}`}
+                        value={draftVal}
+                        onChange={(e) =>
+                          setRestockDraftById((prev) => ({
+                            ...prev,
+                            [prod.id]: e.target.value,
+                          }))
+                        }
+                        className="w-16 rounded-lg border border-[#EBE3D8] bg-white px-2 py-1.5 font-mono-num text-xs font-bold text-[#0A1428]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRestock(prod)}
+                        disabled={chosenQty <= 0}
+                        className="rounded-lg border border-[#F2CDB3] bg-[#FFF4EC] px-3 py-1.5 text-[11px] font-semibold text-[#C2440F] cursor-pointer"
+                      >
+                        + Restock {chosenQty > 0 ? chosenQty : ''}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openEditor(prod)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#EBE3D8] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0A1428] cursor-pointer"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      Edit
+                    </button>
+                  </div>
+
+                  {editingId === prod.id && (
+                    <div className="rounded-xl border border-[#EBE3D8] bg-[#FAF6F0] p-3">
+                      {renderInlineEditor(prod)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[#EBE3D8] bg-[#FAF6F0] text-[11px] uppercase tracking-wider text-[#47526B]">
                 <tr>

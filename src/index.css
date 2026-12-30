@@ -39,9 +39,26 @@ body {
   color: var(--ink-950);
   font-family: var(--font-sans);
   letter-spacing: -0.01em;
-  overflow-x: hidden;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
+  overscroll-behavior-y: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+.nex-scroll-touch {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.nex-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.nex-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .font-display {

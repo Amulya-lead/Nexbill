@@ -761,62 +761,107 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
             Accepted and rejected refund applications will appear here.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[11px] uppercase tracking-wider text-[#47526B]">
-                <tr>
-                  <th className="px-5 py-3 font-semibold">Bill No.</th>
-                  <th className="px-5 py-3 font-semibold">Items</th>
-                  <th className="px-5 py-3 font-semibold">Proof</th>
-                  <th className="px-5 py-3 font-semibold">Verification Note</th>
-                  <th className="px-5 py-3 font-semibold">Status</th>
-                  <th className="px-5 py-3 font-semibold text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#EBE3D8]">
-                {reviewedApps.map((app) => (
-                  <tr key={app.id} className="hover:bg-[#FFF9F4]">
-                    <td className="px-5 py-3 font-mono-num font-bold text-[#C2440F]">
+          <>
+            <div className="md:hidden divide-y divide-[#EBE3D8]">
+              {reviewedApps.map((app) => (
+                <div key={`mob-${app.id}`} className="p-4 space-y-2 bg-white text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-mono-num font-bold text-[#C2440F]">
                       {app.invoiceNumber}
-                    </td>
-                    <td className="px-5 py-3 text-[#0A1428]">
-                      {app.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
-                    </td>
-                    <td className="px-5 py-3">
-                      {app.proofImageUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setZoomedProofUrl(app.proofImageUrl!)}
-                          className="inline-flex items-center gap-1 rounded border border-[#EBE3D8] bg-[#FAF6F0] px-2 py-0.5 text-[11px] font-semibold text-[#C2440F] cursor-pointer"
-                        >
-                          View Photo
-                        </button>
-                      ) : (
-                        <span className="text-[#47526B]">None</span>
-                      )}
-                    </td>
-                    <td className="px-5 py-3 text-[#47526B]">
-                      {app.legitimacyCheckNote || app.reason}
-                    </td>
-                    <td className="px-5 py-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                          app.status === 'ACCEPTED'
-                            ? 'bg-[#effaf4] text-[#157f5c]'
-                            : 'bg-[#fdf2f2] text-[#b91c1c]'
-                        }`}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase shrink-0 ${
+                        app.status === 'ACCEPTED'
+                          ? 'bg-[#effaf4] text-[#157f5c]'
+                          : 'bg-[#fdf2f2] text-[#b91c1c]'
+                      }`}
+                    >
+                      {app.status}
+                    </span>
+                  </div>
+                  <p className="font-medium text-[#0A1428]">
+                    {app.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
+                  </p>
+                  <p className="text-[11px] text-[#47526B]">
+                    {app.legitimacyCheckNote || app.reason}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    {app.proofImageUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => setZoomedProofUrl(app.proofImageUrl!)}
+                        className="inline-flex items-center gap-1 rounded border border-[#EBE3D8] bg-[#FAF6F0] px-2.5 py-1 text-[11px] font-semibold text-[#C2440F] cursor-pointer"
                       >
-                        {app.status}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 text-right font-mono-num font-bold text-[#0A1428]">
+                        View Photo
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-[#47526B]">No proof attached</span>
+                    )}
+                    <span className="font-mono-num font-bold text-[#0A1428]">
                       {formatINR(app.requestedRefundPaise)}
-                    </td>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#EBE3D8] bg-[#FCFAF7] text-[11px] uppercase tracking-wider text-[#47526B]">
+                  <tr>
+                    <th className="px-5 py-3 font-semibold">Bill No.</th>
+                    <th className="px-5 py-3 font-semibold">Items</th>
+                    <th className="px-5 py-3 font-semibold">Proof</th>
+                    <th className="px-5 py-3 font-semibold">Verification Note</th>
+                    <th className="px-5 py-3 font-semibold">Status</th>
+                    <th className="px-5 py-3 font-semibold text-right">Amount</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[#EBE3D8]">
+                  {reviewedApps.map((app) => (
+                    <tr key={app.id} className="hover:bg-[#FFF9F4]">
+                      <td className="px-5 py-3 font-mono-num font-bold text-[#C2440F]">
+                        {app.invoiceNumber}
+                      </td>
+                      <td className="px-5 py-3 text-[#0A1428]">
+                        {app.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}
+                      </td>
+                      <td className="px-5 py-3">
+                        {app.proofImageUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => setZoomedProofUrl(app.proofImageUrl!)}
+                            className="inline-flex items-center gap-1 rounded border border-[#EBE3D8] bg-[#FAF6F0] px-2 py-0.5 text-[11px] font-semibold text-[#C2440F] cursor-pointer"
+                          >
+                            View Photo
+                          </button>
+                        ) : (
+                          <span className="text-[#47526B]">None</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3 text-[#47526B]">
+                        {app.legitimacyCheckNote || app.reason}
+                      </td>
+                      <td className="px-5 py-3">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                            app.status === 'ACCEPTED'
+                              ? 'bg-[#effaf4] text-[#157f5c]'
+                              : 'bg-[#fdf2f2] text-[#b91c1c]'
+                          }`}
+                        >
+                          {app.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono-num font-bold text-[#0A1428]">
+                        {formatINR(app.requestedRefundPaise)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
@@ -828,7 +873,7 @@ export const RefundsWorkspace: React.FC<RefundsWorkspaceProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-lg w-full rounded-2xl bg-white border border-[#EBE3D8] p-4 shadow-2xl space-y-3"
+            className="nex-scroll-touch max-w-lg w-full max-h-[90dvh] overflow-y-auto rounded-2xl bg-white border border-[#EBE3D8] p-4 shadow-2xl space-y-3"
           >
             <div className="flex items-center justify-between border-b border-[#EBE3D8] pb-2">
               <span className="text-xs font-bold text-[#0A1428]">Uploaded Refund Proof Photo</span>

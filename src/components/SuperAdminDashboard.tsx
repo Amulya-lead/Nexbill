@@ -495,7 +495,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   if (verifyingAdmin) {
     return (
-      <div className="h-screen flex flex-col bg-[#FCFAF7] text-[#0A1428]">
+      <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col bg-[#FCFAF7] text-[#0A1428]">
         <DesktopTitleBar title="NexBill Admin Portal" />
         <div className="flex-1 flex flex-col items-center justify-center gap-4">
           <NexBillBrand variant="full" theme="light" size="md" />
@@ -510,12 +510,12 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
   if (!adminAuthenticated) {
     return (
-      <div className="h-screen flex flex-col overflow-hidden bg-[#FCFAF7] text-[#0A1428] animate-page-enter">
+      <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden bg-[#FCFAF7] text-[#0A1428] animate-page-enter">
         <DesktopTitleBar title="NexBill Admin Portal" />
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="nex-scroll-touch flex-1 min-h-0 overflow-y-auto">
           <div className="min-h-full grid grid-cols-1 lg:grid-cols-12">
             {/* Left 6 Cols: Sunlit Cream Arch Gallery Showcase */}
-            <div className="relative lg:col-span-6 p-8 sm:p-11 flex flex-col justify-between overflow-hidden bg-[#FAF4EC] text-[#0A1428] border-b lg:border-b-0 lg:border-r border-[#EBE3D8] min-h-[300px]">
+            <div className="relative lg:col-span-6 p-5 sm:p-11 flex flex-col justify-between overflow-hidden bg-[#FAF4EC] text-[#0A1428] border-b lg:border-b-0 lg:border-r border-[#EBE3D8] min-h-[260px]">
               <div aria-hidden="true" className="paper-grain pointer-events-none fixed inset-0" />
               <div
                 aria-hidden="true"
@@ -669,17 +669,17 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   }
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-[#FCFAF7] text-[#0A1428] animate-page-enter">
+    <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden bg-[#FCFAF7] text-[#0A1428] animate-page-enter">
       <DesktopTitleBar title="NexBill Admin Portal" />
 
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="nex-scroll-touch flex-1 min-h-0 overflow-y-auto">
         <div className="min-h-full flex flex-col">
           {/* Crisp White & Burnt Orange Admin Header */}
-          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md text-[#0A1428] px-6 py-3.5 md:px-10 border-b border-[#EBE3D8]">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-4">
+          <header className="sticky top-0 z-20 bg-white/95 backdrop-blur-md text-[#0A1428] px-4 py-3 sm:px-6 sm:py-3.5 md:px-10 border-b border-[#EBE3D8]">
+            <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 sm:gap-3">
+              <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
                 <NexBillBrand variant="compact" theme="light" size="sm" />
-                <span className="border-l border-[#EBE3D8] pl-4 font-mono-num text-[11px] font-semibold uppercase tracking-wider text-[#C2440F]">
+                <span className="hidden sm:inline border-l border-[#EBE3D8] pl-4 font-mono-num text-[11px] font-semibold uppercase tracking-wider text-[#C2440F] truncate">
                   Standalone Admin Portal
                 </span>
               </div>
@@ -712,8 +712,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-7xl px-6 py-8 md:px-10 space-y-6">
-            <div className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF1E4] border-l-4 border-l-[#C2440F] p-6 sm:p-7 flex flex-wrap items-end justify-between gap-4 shadow-[0_18px_40px_-24px_rgba(10,20,40,0.18)] animate-kpi-rise">
+          <main className="mx-auto w-full max-w-7xl px-3.5 py-5 sm:px-6 sm:py-8 md:px-10 space-y-5 sm:space-y-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <div className="nex-sheen-card relative overflow-hidden nex-panel bg-gradient-to-br from-[#FFFCF8] via-white to-[#FFF1E4] border-l-4 border-l-[#C2440F] p-4 sm:p-6 md:p-7 flex flex-col lg:flex-row lg:items-end justify-between gap-4 shadow-[0_18px_40px_-24px_rgba(10,20,40,0.18)] animate-kpi-rise">
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute -right-20 -top-24 h-60 w-60 rounded-full bg-[#C2440F]/[0.09] blur-3xl animate-ambient-drift"
@@ -730,7 +730,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                 </h1>
               </div>
 
-              <div className="relative flex flex-wrap gap-1 border border-[#EBE3D8] rounded-xl bg-[#FAF6F0] p-1 shadow-2xs">
+              <div className="nex-no-scrollbar nex-scroll-touch relative w-full lg:w-auto flex items-center gap-1 overflow-x-auto border border-[#EBE3D8] rounded-xl bg-[#FAF6F0] p-1 shadow-2xs">
                 {[
                   { id: 'directory' as const, label: `Directory (${state.tenants.length})` },
                   { id: 'stores' as const, label: 'Create Store & Branch' },
@@ -744,7 +744,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                       setLastIssuedCard(null);
                       setAdminTab(t.id);
                     }}
-                    className={`nex-press inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                    className={`nex-press shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 sm:py-1.5 text-xs font-semibold transition-all cursor-pointer ${
                       adminTab === t.id
                         ? 'bg-gradient-to-r from-[#C2440F] to-[#D9531B] text-white shadow-xs'
                         : 'text-[#47526B] hover:text-[#0A1428]'
