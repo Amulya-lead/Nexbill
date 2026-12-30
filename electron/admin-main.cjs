@@ -14,6 +14,7 @@ const {
   issueSessionToken,
   verifySessionToken,
   revokeSessionToken,
+  clearAllAuthFailures,
   authenticateAdminRequest,
   changeAdminPasswordRequest,
   getPublicLoginDirectory,
@@ -311,6 +312,7 @@ ipcMain.handle('nexbill:save-state', async (_event, stateObj, _scope, token) => 
   }
   try {
     const saved = writeStoreAtomic(stateObj, 'admin');
+    clearAllAuthFailures();
     const sbCfg = getSupabaseEnvConfig(path.resolve(__dirname, '..'));
     if (sbCfg) {
       void pushSupabaseSnapshot(sbCfg, saved);

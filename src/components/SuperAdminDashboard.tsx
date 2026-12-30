@@ -55,6 +55,7 @@ function readSavedAdminTab(): AdminTabId {
 interface SuperAdminDashboardProps {
   state: NexBillState;
   onUpdateState: (next: NexBillState) => void;
+  onSaveStateAsync?: (next: NexBillState) => Promise<{ ok: boolean; error?: string }>;
   onApplyAuthenticatedState?: (next: NexBillState) => void;
   onClearWorkspace?: () => void;
   onRefreshState?: () => Promise<NexBillState | null>;
@@ -63,6 +64,7 @@ interface SuperAdminDashboardProps {
 export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   state,
   onUpdateState,
+  onSaveStateAsync,
   onApplyAuthenticatedState,
   onClearWorkspace,
 }) => {
@@ -184,6 +186,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [resetPassword, setResetPassword] = useState('');
   const [resetPin, setResetPin] = useState('');
   const [resetRole, setResetRole] = useState<UserRole>('CASHIER');
+  const [inlineResetError, setInlineResetError] = useState<string | null>(null);
+  const [isSavingReset, setIsSavingReset] = useState(false);
 
   // Admin Security State
   const [currentAdminPass, setCurrentAdminPass] = useState('');
@@ -403,7 +407,16 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
   };
 
-  const handleSaveReset = (employeeId: string) => {
+  const persistAdminState = async (nextState: NexBillState): Promise<{ ok: boolean; error?: string }> => {
+    if (onSaveStateAsync) {
+      return onSaveStateAsync(nextState);
+    }
+    onUpdateState(nextState);
+    return { ok: true };
+  };
+
+  const handleSaveReset = async (employeeId: string) => {
+    setInlineResetError(null);
     const res = adminResetEmployeeCredentials(state, {
       employeeId,
       password: resetPassword || undefined,
@@ -411,14 +424,31 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       role: resetRole,
     });
     if (!res.ok) {
-      setNotice({ type: 'err', text: res.error ?? 'Could not update credentials.' });
+      const msg = res.error ?? 'Could not update credentials.';
+      setInlineResetError(msg);
+      setNotice({ type: 'err', text: msg });
       return;
     }
-    onUpdateState(res.state);
-    setEditingEmpId(null);
-    setResetPassword('');
-    setResetPin('');
-    setNotice({ type: 'ok', text: `Updated access credentials for ${res.employee?.name}.` });
+    setIsSavingReset(true);
+    try {
+      const saved = await persistAdminState(res.state);
+      if (!saved.ok) {
+        const msg = saved.error ?? 'Failed to save credentials to store server.';
+        setInlineResetError(msg);
+        setNotice({ type: 'err', text: msg });
+        return;
+      }
+      setEditingEmpId(null);
+      setResetPassword('');
+      setResetPin('');
+      setInlineResetError(null);
+      setNotice({
+        type: 'ok',
+        text: `Saved & encrypted new credentials for ${res.employee?.name}. You can sign in on the Main Portal immediately.`,
+      });
+    } finally {
+      setIsSavingReset(false);
+    }
   };
 
   const handleRevoke = (employeeId: string, name: string) => {
@@ -1487,6 +1517,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    setInlineResetError(null);
                                     if (isEditing) {
                                       setEditingEmpId(null);
                                     } else {
@@ -1515,15 +1546,26 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                               {store?.name} · {br?.code} ({br?.name})
                             </p>
                             <p className="font-mono-num text-[11px] text-[#0D1520]">
-                              {emp.email ? `${emp.email} (Password Encrypted) · ` : 'Counter PIN only · '}
+                              {emp.email
+                                ? `${emp.email} (${
+                                    emp.hasPassword || emp.password ? 'Password Encrypted' : 'Password NOT SET — reset via Edit Access'
+                                  }) · `
+                                : 'Counter PIN only · '}
                               PIN:{' '}
-                              {emp.hasShiftPin || emp.shiftPin
-                                ? 'Encrypted (scrypt / PBKDF2)'
-                                : 'Not set'}
+                              {emp.hasShiftPin || emp.shiftPin ? (
+                                'Encrypted (scrypt / PBKDF2)'
+                              ) : (
+                                <span className="font-semibold text-[#B84A24]">Not set</span>
+                              )}
                             </p>
 
                             {isEditing && (
-                              <div className="rounded border border-[#0D1520]/10 bg-[#FAF8F5] p-3 space-y-2">
+                              <div className="rounded border border-[#0D1520]/10 bg-[#FAF8F5] p-3 space-y-2.5">
+                                {inlineResetError && (
+                                  <div className="rounded border border-[#efb9b9] bg-[#fdf2f2] px-3 py-2 text-[11px] font-semibold text-[#b91c1c]">
+                                    {inlineResetError}
+                                  </div>
+                                )}
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                   <select
                                     value={resetRole}
@@ -1539,23 +1581,24 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                                     type="password"
                                     value={resetPassword}
                                     onChange={(e) => setResetPassword(e.target.value)}
-                                    placeholder="New password"
+                                    placeholder="New password (6+ chars)"
                                     className="rounded border border-[#0D1520]/15 bg-white px-2 py-1.5 text-xs"
                                   />
                                   <input
                                     type="password"
                                     value={resetPin}
                                     onChange={(e) => setResetPin(e.target.value)}
-                                    placeholder="New Shift PIN"
+                                    placeholder="New Shift PIN (optional)"
                                     className="rounded border border-[#0D1520]/15 bg-white px-2 py-1.5 font-mono-num text-xs"
                                   />
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => handleSaveReset(emp.id)}
-                                  className="btn-burnt rounded px-3 py-1.5 text-[11px] font-semibold cursor-pointer"
+                                  disabled={isSavingReset}
+                                  onClick={() => void handleSaveReset(emp.id)}
+                                  className="btn-burnt rounded px-3 py-1.5 text-[11px] font-semibold cursor-pointer disabled:opacity-60"
                                 >
-                                  Save Updated Access
+                                  {isSavingReset ? 'Saving & Encrypting...' : 'Save Updated Access'}
                                 </button>
                               </div>
                             )}

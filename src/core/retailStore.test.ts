@@ -1098,4 +1098,63 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(nameLogin.ok).toBe(true);
     expect(nameLogin.session.tenantId).toBe(storeB.tenant!.id);
   });
+
+  it('persists Admin password resets cleanly for both Store staff (even without Shift PIN) and Super Admin', async () => {
+    const { createRequire } = await import('module');
+    const cryptoNode = await import('crypto');
+    const req = createRequire(import.meta.url);
+    const persistence = req('../../server/store-persistence.cjs');
+    const authSession = req('../../server/auth-session.cjs');
+    const secretKey = cryptoNode.randomBytes(32);
+
+    const base = createAdminProvisionedWorkspace();
+    const targetEmp = base.employees[0]!;
+
+    // Simulate legacy/wiped employee credentials without Shift PIN on disk
+    const wipedDisk = persistence.migrateStateSecretsNode({
+      ...base,
+      employees: base.employees.map((e) =>
+        e.id === targetEmp.id ? { ...e, password: undefined, shiftPin: undefined } : e,
+      ),
+    });
+
+    const sanitizedForAdmin = persistence.sanitizeStateForScope(wipedDisk, 'admin');
+    const resetRes = adminResetEmployeeCredentials(sanitizedForAdmin, {
+      employeeId: targetEmp.id,
+      password: 'UpdatedStorePassword#99',
+    });
+    expect(resetRes.ok).toBe(true);
+
+    const savedDisk = persistence.migrateStateSecretsNode(
+      persistence.mergeScopedState(wipedDisk, resetRes.state, 'admin'),
+    );
+    authSession.clearAllAuthFailures();
+
+    const retailAuth = authSession.authenticateRetailRequest(
+      savedDisk,
+      { mode: 'PORTAL', email: targetEmp.email, password: 'UpdatedStorePassword#99' },
+      '127.0.0.1',
+      secretKey,
+    );
+    expect(retailAuth.ok).toBe(true);
+    expect(retailAuth.session.employeeId).toBe(targetEmp.id);
+
+    // Super Admin password change persists cleanly through mergeScopedState and authenticates immediately
+    const adminPassRes = authSession.changeAdminPasswordRequest(
+      savedDisk,
+      'NexAdmin@2026',
+      'NewSuperAdmin@2027',
+    );
+    expect(adminPassRes.ok).toBe(true);
+    const afterAdminChange = persistence.migrateStateSecretsNode(
+      persistence.mergeScopedState(savedDisk, adminPassRes.nextState, 'admin'),
+    );
+    const newAdminAuth = authSession.authenticateAdminRequest(
+      afterAdminChange,
+      { email: 'superadmin@nexbill.app', password: 'NewSuperAdmin@2027' },
+      '127.0.0.1',
+      secretKey,
+    );
+    expect(newAdminAuth.ok).toBe(true);
+  });
 });

@@ -191,6 +191,7 @@ export function useNexBillStore(
   const [state, setState] = useState<NexBillState>(() => loadInitialAuthenticatedState(scope));
   const stateRef = useRef<NexBillState>(state);
   const serverVersionRef = useRef<number>(0);
+  const pendingMutationsRef = useRef<number>(0);
   const invalidatedCbRef = useRef(options?.onSessionInvalidated);
   invalidatedCbRef.current = options?.onSessionInvalidated;
 
@@ -217,49 +218,104 @@ export function useNexBillStore(
   );
 
   const pushToStoreApi = useCallback(
-    async (next: NexBillState) => {
+    async (next: NexBillState): Promise<{ ok: boolean; error?: string }> => {
       if (typeof window === 'undefined' || hasHardenedDesktopBridge()) {
-        return;
+        return { ok: true };
       }
       const token = getAuthToken(scope);
-      if (!token) return;
+      if (!token) return { ok: false, error: 'Authentication required.' };
 
-      for (const url of getStoreApiCandidates()) {
-        try {
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ state: next, scope }),
-            keepalive: true,
-          });
-          if (res.status === 401 || res.status === 403) {
-            handleUnauthorized();
-            return;
-          }
-          if (res.ok) {
-            const data = (await res.json()) as { version?: number; state?: unknown };
-            if (typeof data.version === 'number') {
-              serverVersionRef.current = data.version;
+      pendingMutationsRef.current += 1;
+      try {
+        let lastError = 'Unable to save to Store API.';
+        for (const url of getStoreApiCandidates()) {
+          try {
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ state: next, scope }),
+              keepalive: true,
+            });
+            if (res.status === 401 || res.status === 403) {
+              handleUnauthorized();
+              return { ok: false, error: 'Session expired. Please sign in again.' };
             }
-            if (isValidState(data.state)) {
-              const synced = mergeIncomingState(stateRef.current, data.state);
-              if (JSON.stringify(synced) !== JSON.stringify(stateRef.current)) {
-                stateRef.current = synced;
-                setState(synced);
-                if (scope === 'retail') writeTenantOfflineCache(synced);
+            if (res.ok) {
+              const data = (await res.json()) as { version?: number; state?: unknown };
+              if (typeof data.version === 'number') {
+                serverVersionRef.current = Math.max(serverVersionRef.current, data.version);
               }
+              if (isValidState(data.state)) {
+                const synced = mergeIncomingState(stateRef.current, data.state);
+                if (JSON.stringify(synced) !== JSON.stringify(stateRef.current)) {
+                  stateRef.current = synced;
+                  setState(synced);
+                  if (scope === 'retail') writeTenantOfflineCache(synced);
+                }
+              }
+              return { ok: true };
             }
-            break;
+            const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+            if (errJson?.error) lastError = errJson.error;
+          } catch {
+            // Try next sync candidate endpoint
           }
-        } catch {
-          // Try next sync candidate endpoint
         }
+        return { ok: false, error: lastError };
+      } finally {
+        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
       }
     },
     [handleUnauthorized, scope],
+  );
+
+  const commitStateAndFlush = useCallback(
+    async (next: NexBillState): Promise<{ ok: boolean; error?: string }> => {
+      const token = getAuthToken(scope);
+      if (!token) return { ok: false, error: 'Authentication required. Please sign in again.' };
+
+      stateRef.current = next;
+      setState(next);
+      try {
+        if (scope === 'retail') {
+          ensureBrowserDailyBackup(next, false);
+          writeTenantOfflineCache(next);
+        }
+        if (hasHardenedDesktopBridge() && window.nexbillDesktop) {
+          pendingMutationsRef.current += 1;
+          try {
+            const res = await window.nexbillDesktop.saveState(next, scope, token);
+            if (res?.ok && isValidState(res.state)) {
+              const synced = mergeIncomingState(stateRef.current, res.state);
+              stateRef.current = synced;
+              setState(synced);
+              if (scope === 'retail') writeTenantOfflineCache(synced);
+              return { ok: true };
+            }
+            if (res && res.ok === false && res.error?.toLowerCase().includes('sign in')) {
+              handleUnauthorized();
+            }
+            return { ok: false, error: res?.error || 'Could not save state on desktop.' };
+          } finally {
+            pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+          }
+        }
+        const netRes = await pushToStoreApi(next);
+        if (netRes.ok && 'BroadcastChannel' in window && scope === 'retail') {
+          const activeTid = next.activeTenantId;
+          const channel = new BroadcastChannel(CHANNEL_NAME);
+          channel.postMessage({ type: 'GATEWAY_STATE_SYNC', tenantId: activeTid, state: next });
+          channel.close();
+        }
+        return netRes;
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Save failed.' };
+      }
+    },
+    [handleUnauthorized, pushToStoreApi, scope],
   );
 
   const commitState = useCallback(
@@ -353,6 +409,9 @@ export function useNexBillStore(
           if (!res.ok) continue;
           const payload = (await res.json()) as { version?: number; state?: unknown };
           const incomingVersion = typeof payload.version === 'number' ? payload.version : 0;
+          if (pendingMutationsRef.current > 0) {
+            return stateRef.current;
+          }
           if (isValidState(payload.state)) {
             if (force || incomingVersion > serverVersionRef.current) {
               serverVersionRef.current = Math.max(serverVersionRef.current, incomingVersion);
@@ -459,6 +518,7 @@ export function useNexBillStore(
     state,
     isDesktopApp: typeof window !== 'undefined' && Boolean(window.nexbillDesktop?.isDesktopApp),
     commitState,
+    commitStateAndFlush,
     applyAuthenticatedState,
     refreshFromStoreApi,
     clearWorkspaceData,

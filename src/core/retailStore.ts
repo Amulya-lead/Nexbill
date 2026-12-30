@@ -2053,7 +2053,9 @@ export function adminResetEmployeeCredentials(
   if (nextEmail) {
     if (
       !nextEmail.includes('@') ||
-      (!hasExistingEncryptedPassword && (nextPassword?.trim().length ?? 0) < 6)
+      (!hasExistingEncryptedPassword &&
+        (!existing.password || isPlaceholderSecret(existing.password)) &&
+        (nextPassword?.trim().length ?? 0) < 6)
     ) {
       return {
         ok: false,
@@ -2076,8 +2078,21 @@ export function adminResetEmployeeCredentials(
     }
   }
 
-  if ((!hasExistingEncryptedPin && (!nextShiftPin || nextShiftPin.length < 4)) || (hasNewShiftPin && nextShiftPin!.length < 4)) {
+  const hasFinalPassword = Boolean(
+    nextEmail &&
+      ((hasNewPassword && (nextPassword?.trim().length ?? 0) >= 6) ||
+        hasExistingEncryptedPassword ||
+        Boolean(existing.password && !isPlaceholderSecret(existing.password))),
+  );
+  if (hasNewShiftPin && (nextShiftPin?.length ?? 0) < 4) {
     return { ok: false, error: 'Shift PIN must be at least 4 characters.', state };
+  }
+  if (!hasFinalPassword && !hasExistingEncryptedPin && (!hasNewShiftPin || (nextShiftPin?.length ?? 0) < 4)) {
+    return {
+      ok: false,
+      error: 'Provide at least a 6+ character password or a 4+ character Shift PIN.',
+      state,
+    };
   }
 
   const nextRole = input.role ?? existing.role;
@@ -2092,7 +2107,7 @@ export function adminResetEmployeeCredentials(
     shiftPin: hasNewShiftPin && nextShiftPin
       ? hashSecret(nextShiftPin)
       : existing.shiftPin || (hasExistingEncryptedPin ? '__ENCRYPTED__' : undefined),
-    hasPassword: Boolean(nextEmail && (hasNewPassword || existing.password || hasExistingEncryptedPassword)),
+    hasPassword: hasFinalPassword,
     hasShiftPin: Boolean(hasNewShiftPin || existing.shiftPin || hasExistingEncryptedPin),
     role: nextRole,
     offlinePinAuthorized: nextRole === 'MANAGER' || nextRole === 'OWNER',

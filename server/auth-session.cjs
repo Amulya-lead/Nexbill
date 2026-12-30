@@ -208,6 +208,10 @@ function clearAuthFailures(bucketKey) {
   failedLoginBuckets.delete(bucketKey);
 }
 
+function clearAllAuthFailures() {
+  failedLoginBuckets.clear();
+}
+
 function getDefaultAdminRecord() {
   return {
     name: 'Platform Super Admin',
@@ -404,18 +408,19 @@ function changeAdminPasswordRequest(diskState, currentPassword, newPassword) {
   if (!verifySecretNode(String(currentPassword || ''), admin.password)) {
     return { ok: false, status: 401, error: 'Current Admin password is incorrect.' };
   }
-  const nextClean = String(newPassword || '').trim();
-  if (nextClean.length < 6) {
+  const rawNext = typeof newPassword === 'string' ? newPassword : '';
+  if (rawNext.trim().length < 6) {
     return { ok: false, status: 400, error: 'New Admin password must be at least 6 characters.' };
   }
   const nextState = {
     ...diskState,
     platformAdmin: {
       ...admin,
-      password: hashSecretNode(nextClean),
+      password: hashSecretNode(rawNext),
       passwordUpdatedAt: Date.now(),
     },
   };
+  clearAllAuthFailures();
   return {
     ok: true,
     nextState,
@@ -452,6 +457,7 @@ module.exports = {
   extractBearerToken,
   verifySessionToken,
   revokeSessionToken,
+  clearAllAuthFailures,
   authenticateRetailRequest,
   authenticateAdminRequest,
   verifyManagerPinRequest,

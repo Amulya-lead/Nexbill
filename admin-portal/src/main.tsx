@@ -16,16 +16,23 @@ import './admin.css';
 
 function SeparateAdminWebsite() {
   const [sessionResetSignal, setSessionResetSignal] = useState(0);
-  const { state, commitState, applyAuthenticatedState, refreshFromStoreApi, clearWorkspaceData } =
-    useNexBillStore('admin', {
-      onSessionInvalidated: () => setSessionResetSignal((n) => n + 1),
-    });
+  const {
+    state,
+    commitState,
+    commitStateAndFlush,
+    applyAuthenticatedState,
+    refreshFromStoreApi,
+    clearWorkspaceData,
+  } = useNexBillStore('admin', {
+    onSessionInvalidated: () => setSessionResetSignal((n) => n + 1),
+  });
 
   return (
     <SuperAdminDashboard
       key={sessionResetSignal}
       state={state}
       onUpdateState={commitState}
+      onSaveStateAsync={commitStateAndFlush}
       onApplyAuthenticatedState={applyAuthenticatedState}
       onClearWorkspace={clearWorkspaceData}
       onRefreshState={() => refreshFromStoreApi(true)}

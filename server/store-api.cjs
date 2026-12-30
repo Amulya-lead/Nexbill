@@ -24,6 +24,7 @@ const {
   extractBearerToken,
   verifySessionToken,
   revokeSessionToken,
+  clearAllAuthFailures,
   authenticateRetailRequest,
   authenticateAdminRequest,
   verifyManagerPinRequest,
@@ -156,10 +157,10 @@ function createStoreApiApp(options = {}) {
     return cached;
   }
 
-  function getHotState() {
+  function getHotState(forceStat = false) {
     const now = Date.now();
-    // Skip re-statting disk when checkpoint is actively managed or checked within 250ms
-    if (!hotCache.state || (!checkpointDirty && now - lastDiskCheckAt > 250)) {
+    // Skip re-statting disk when checkpoint is actively managed or checked within 250ms unless auth demands live check
+    if (!hotCache.state || forceStat || (!checkpointDirty && now - lastDiskCheckAt > 250)) {
       lastDiskCheckAt = now;
       const fp = resolveStoreFilePath();
       try {
@@ -536,7 +537,7 @@ function createStoreApiApp(options = {}) {
 
     if (reqUrl.pathname === '/api/auth/directory' && req.method === 'GET') {
       const scope = reqUrl.searchParams.get('scope') === 'admin' ? 'admin' : 'retail';
-      const current = getHotState();
+      const current = getHotState(true);
       sendJsonObj(res, 200, {
         ok: true,
         ...getPublicLoginDirectory(current, scope === 'admin'),
@@ -562,7 +563,7 @@ function createStoreApiApp(options = {}) {
       void readJsonBodyWithLimit(req)
         .then((body) =>
           enqueueWrite(async () => {
-            const current = getHotState();
+            const current = getHotState(true);
             const authRes = authenticateRetailRequest(current, body, clientIp, serverSecret);
             if (!authRes.ok) {
               console.log(`[auth] retail ${body?.mode || 'PORTAL'} failed -> ${authRes.status || 401}`);
@@ -599,7 +600,7 @@ function createStoreApiApp(options = {}) {
       void readJsonBodyWithLimit(req)
         .then((body) =>
           enqueueWrite(async () => {
-            const current = getHotState();
+            const current = getHotState(true);
             const authRes = authenticateAdminRequest(current, body, clientIp, serverSecret);
             if (!authRes.ok) {
               console.log(`[auth] admin login failed -> ${authRes.status || 401}`);
@@ -633,6 +634,7 @@ function createStoreApiApp(options = {}) {
       const requestedScope = reqUrl.searchParams.get('scope');
       const expectedScope =
         requestedScope === 'admin' ? 'admin' : requestedScope === 'retail' ? 'retail' : null;
+      getHotState(true);
       const session = requireAuth(req, res, expectedScope);
       if (!session) return;
 
@@ -697,6 +699,7 @@ function createStoreApiApp(options = {}) {
               return;
             }
             const saved = await commitAuthoritativeWrite(result.nextState, 'admin');
+            clearAllAuthFailures();
             const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;
             if (sbCfg) scheduleSupabasePush(sbCfg, saved);
 
@@ -905,6 +908,9 @@ function createStoreApiApp(options = {}) {
               return;
             }
             const saved = await commitAuthoritativeWrite(nextState, scope, authorizedTenantId);
+            if (scope === 'admin') {
+              clearAllAuthFailures();
+            }
             const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;
             if (sbCfg) {
               scheduleSupabasePush(sbCfg, saved);
