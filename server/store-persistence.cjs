@@ -541,13 +541,53 @@ function mergeArrayByKey(primaryList, secondaryList, keyField = 'id', preferRevi
   });
 }
 
-function mergeTenantPartition(diskArr, incomingArr, authorizedTenantId) {
+function mergeTenantPartition(
+  diskArr,
+  incomingArr,
+  authorizedTenantId,
+  opts = {},
+) {
+  const {
+    allowDeletes = false,
+    deletedProductKeys = null,
+    allowDirectTenantSync = false,
+  } = opts;
   const disk = Array.isArray(diskArr) ? diskArr : [];
   const inc = Array.isArray(incomingArr) ? incomingArr : [];
-  if (!authorizedTenantId) return inc;
+
+  // System/cloud-wide retail write (no specific tenant lock): NEVER wipe all tenants with partial arrays
+  if (!authorizedTenantId) {
+    return mergeArrayByKey(inc, disk, 'id');
+  }
+
   const untouchedOtherTenants = disk.filter((item) => item && item.tenantId !== authorizedTenantId);
+  const diskForTenant = disk.filter((item) => item && item.tenantId === authorizedTenantId);
   const authorizedIncoming = inc.filter((item) => item && item.tenantId === authorizedTenantId);
-  return [...authorizedIncoming, ...untouchedOtherTenants];
+
+  if (allowDirectTenantSync) {
+    return [...authorizedIncoming, ...untouchedOtherTenants];
+  }
+
+  if (!allowDeletes) {
+    const mergedTenant = mergeArrayByKey(authorizedIncoming, diskForTenant, 'id');
+    return [...mergedTenant, ...untouchedOtherTenants];
+  }
+
+  // Catalog deletion guard: allow explicit deletions (e.g., PRODUCT_DELETED audit)
+  // while preventing stale/empty client snapshots from wiping products across branches or tabs.
+  const incomingIds = new Set(authorizedIncoming.map((item) => item?.id).filter(Boolean));
+  const preservedMissing = diskForTenant.filter((item) => {
+    if (!item || !item.id || incomingIds.has(item.id)) return false;
+    if (deletedProductKeys && deletedProductKeys.size > 0) {
+      const refCandidates = [item.id, item.barcode, item.sku].filter(Boolean);
+      if (refCandidates.some((ref) => deletedProductKeys.has(String(ref)))) {
+        return false; // Explicitly deleted via deleteProduct()
+      }
+    }
+    return true;
+  });
+
+  return [...authorizedIncoming, ...preservedMissing, ...untouchedOtherTenants];
 }
 
 function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = null) {
@@ -698,15 +738,14 @@ function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = 
     };
   }
 
-  // scope === 'retail': enforce strict tenant partition & protect admin/credential directory
+  // scope === 'retail': enforce strict tenant partition when authorizedTenantId is bound to a session;
+  // when authorizedTenantId is null (multi-tenant cloud/recovery sync), merge all tenants safely by id.
   const hasDiskDirectory = Array.isArray(diskState.tenants) && diskState.tenants.length > 0;
-  const targetTenantId =
-    authorizedTenantId ||
-    incomingState.activeTenantId ||
-    diskState.activeTenantId ||
-    '';
+  const targetTenantId = authorizedTenantId || null;
   const tenantBranchIds = new Set(
-    (diskState.branches || []).filter((b) => b.tenantId === targetTenantId).map((b) => b.id),
+    targetTenantId
+      ? (diskState.branches || []).filter((b) => b.tenantId === targetTenantId).map((b) => b.id)
+      : (diskState.branches || []).map((b) => b.id),
   );
   const nextSeq = { ...(diskState.sequenceCounters || {}) };
   if (incomingState.sequenceCounters && typeof incomingState.sequenceCounters === 'object') {
@@ -717,10 +756,25 @@ function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = 
     }
   }
 
+  // Collect any newly added PRODUCT_DELETED audit refs for this save so explicit deleteProduct() calls work
+  // while stale/empty client snapshots cannot wipe existing products on disk.
+  const existingAuditIds = new Set((diskState.auditEvents || []).map((a) => a?.id).filter(Boolean));
+  const deletedProductKeys = new Set();
+  for (const ev of Array.isArray(incomingState.auditEvents) ? incomingState.auditEvents : []) {
+    if (
+      ev &&
+      !existingAuditIds.has(ev.id) &&
+      ev.action === 'PRODUCT_DELETED' &&
+      (!targetTenantId || ev.tenantId === targetTenantId)
+    ) {
+      if (ev.entityRef) deletedProductKeys.add(String(ev.entityRef));
+    }
+  }
+
   return {
     ...diskState,
     networkMode: incomingState.networkMode || diskState.networkMode,
-    activeTenantId: targetTenantId || diskState.activeTenantId,
+    activeTenantId: targetTenantId || incomingState.activeTenantId || diskState.activeTenantId,
     activeBranchId: incomingState.activeBranchId || diskState.activeBranchId,
     activeCounterId: incomingState.activeCounterId || diskState.activeCounterId,
     activeEmployeeId: incomingState.activeEmployeeId || diskState.activeEmployeeId,
@@ -729,7 +783,10 @@ function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = 
     tenants: hasDiskDirectory ? diskState.tenants : incomingState.tenants,
     branches: hasDiskDirectory ? diskState.branches : incomingState.branches,
     employees: hasDiskDirectory ? diskState.employees : incomingState.employees,
-    products: mergeTenantPartition(diskState.products, incomingState.products, targetTenantId),
+    products: mergeTenantPartition(diskState.products, incomingState.products, targetTenantId, {
+      allowDeletes: true,
+      deletedProductKeys,
+    }),
     suppliers: mergeTenantPartition(diskState.suppliers, incomingState.suppliers, targetTenantId),
     purchaseOrders: mergeTenantPartition(
       diskState.purchaseOrders,
@@ -755,6 +812,12 @@ function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = 
       diskState.darkStoreChannels,
       incomingState.darkStoreChannels,
       targetTenantId,
+      {
+        allowDirectTenantSync:
+          Boolean(targetTenantId) &&
+          Array.isArray(incomingState.tenants) &&
+          incomingState.tenants.length > 0,
+      },
     ),
     darkStoreOrders: mergeTenantPartition(
       diskState.darkStoreOrders,

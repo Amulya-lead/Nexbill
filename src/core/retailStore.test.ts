@@ -1424,4 +1424,148 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(secondOrd.order?.sourceAppName).toBe('LocalMart ERP');
     expect(secondOrd.order?.items[0]?.productId).toBe(coconut.id);
   });
+
+  it('prevents unscoped cloud merges and stale/empty client saves from wiping products while allowing explicit deleteProduct', async () => {
+    const { createRequire } = await import('module');
+    const fsNode = await import('fs');
+    const osNode = await import('os');
+    const pathNode = await import('path');
+    const req = createRequire(import.meta.url);
+    const persistence = req('../../server/store-persistence.cjs');
+
+    const tmpDir = fsNode.mkdtempSync(pathNode.join(osNode.tmpdir(), 'nexbill-product-wipe-guard-'));
+    const storePath = pathNode.join(tmpDir, 'nexbill-store.json');
+
+    try {
+      let multi = createEmptyNexBillState();
+      const sA = adminProvisionStore(multi, {
+        businessName: 'Trug Mart',
+        legalName: 'Trug Retail',
+        gstin: '29TRUG00001K1Z5',
+        city: 'Hyderabad',
+        plan: 'MULTI_BRANCH_SAAS',
+        managerApprovalPin: '1234',
+        branchName: 'Chandanagar',
+        branchCode: 'SRF43',
+        branchAddress: 'Main Rd',
+        activeCounters: 2,
+      });
+      multi = sA.state;
+      const empA = adminIssueCredentials(multi, {
+        tenantId: sA.tenant!.id,
+        branchId: sA.branch!.id,
+        name: 'Uday',
+        role: 'OWNER',
+        email: 'uday@trug.test',
+        password: 'Password123',
+        shiftPin: '1111',
+        maxDiscountPct: 20,
+        openingFloatPaise: 0,
+      });
+      multi = empA.state;
+
+      const sB = adminProvisionStore(multi, {
+        businessName: 'Vgetables Dark',
+        legalName: 'Veg Retail',
+        gstin: '29VEGG00002K1Z5',
+        city: 'Hyderabad',
+        plan: 'MULTI_BRANCH_SAAS',
+        operatingMode: 'DARK_STORE',
+        managerApprovalPin: '1234',
+        branchName: 'Madhapur',
+        branchCode: 'VEG1',
+        branchAddress: 'Hitech',
+        activeCounters: 1,
+      });
+      multi = sB.state;
+
+      multi = switchTenant(multi, sA.tenant!.id);
+      multi = addProduct(multi, {
+        sku: 'TRUG-1',
+        barcode: '890111',
+        name: 'Coco Cola',
+        category: 'Beverages',
+        unit: 'Bottle',
+        hsnCode: '2202',
+        gstRatePct: 12,
+        mrpPaise: 4500,
+        sellingPricePaise: 4000,
+        costPricePaise: 3200,
+        stockQty: 25,
+        reorderLevel: 5,
+        batchNo: 'B1',
+        expiryDate: '2027-06-01',
+      }).state;
+
+      multi = switchTenant(multi, sB.tenant!.id);
+      multi = addProduct(multi, {
+        sku: 'VEG-1',
+        barcode: '890222',
+        name: 'Tomato',
+        category: 'Fresh & Dairy',
+        unit: 'Kg',
+        hsnCode: '0702',
+        gstRatePct: 0,
+        mrpPaise: 4000,
+        sellingPricePaise: 3500,
+        costPricePaise: 2500,
+        stockQty: 15,
+        reorderLevel: 3,
+        batchNo: 'B2',
+        expiryDate: '2027-02-01',
+      }).state;
+
+      persistence.writeStoreScopedAtomic(storePath, persistence.migrateStateSecretsNode(multi), 'admin');
+      persistence.writeStoreScopedAtomic(storePath, multi, 'retail', sA.tenant!.id);
+      persistence.writeStoreScopedAtomic(storePath, multi, 'retail', sB.tenant!.id);
+
+      // 1. Simulate unscoped cloud sync carrying ONLY Store B products + activeTenantId = Store B
+      const partialCloud = {
+        ...multi,
+        activeTenantId: sB.tenant!.id,
+        products: multi.products.filter((p) => p.tenantId === sB.tenant!.id),
+        stockLedger: multi.stockLedger.filter((l) => l.tenantId === sB.tenant!.id),
+      };
+      const afterPartialCloud = persistence.writeStoreScopedAtomic(storePath, partialCloud, 'retail');
+      expect(afterPartialCloud.products.some((p: { name: string }) => p.name === 'Coco Cola')).toBe(true);
+      expect(afterPartialCloud.products.some((p: { name: string }) => p.name === 'Tomato')).toBe(true);
+
+      // 2. Simulate stale/empty Store A client save (0 products, no PRODUCT_DELETED audit)
+      const staleEmptyStoreA = {
+        ...afterPartialCloud,
+        activeTenantId: sA.tenant!.id,
+        products: [],
+        stockLedger: [],
+      };
+      const afterStaleSave = persistence.writeStoreScopedAtomic(
+        storePath,
+        staleEmptyStoreA,
+        'retail',
+        sA.tenant!.id,
+      );
+      expect(afterStaleSave.products.some((p: { name: string }) => p.name === 'Coco Cola')).toBe(true);
+      expect(afterStaleSave.stockLedger.some((l: { tenantId: string }) => l.tenantId === sA.tenant!.id)).toBe(true);
+
+      // 3. Explicit deleteProduct() emits PRODUCT_DELETED audit and removes ONLY the targeted item
+      const storeAScoped = {
+        ...afterStaleSave,
+        activeTenantId: sA.tenant!.id,
+        activeBranchId: sA.branch!.id,
+        activeEmployeeId: empA.employee!.id,
+      };
+      const cocoProd = storeAScoped.products.find((p: { name: string }) => p.name === 'Coco Cola')!;
+      const delRes = deleteProduct(storeAScoped, cocoProd.id, 'Discontinued SKU');
+      expect(delRes.ok).toBe(true);
+      const afterExplicitDelete = persistence.writeStoreScopedAtomic(
+        storePath,
+        delRes.state,
+        'retail',
+        sA.tenant!.id,
+      );
+      expect(afterExplicitDelete.products.some((p: { name: string }) => p.name === 'Coco Cola')).toBe(false);
+      expect(afterExplicitDelete.products.some((p: { name: string }) => p.name === 'Tomato')).toBe(true);
+    } finally {
+      fsNode.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

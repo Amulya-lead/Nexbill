@@ -276,6 +276,9 @@ export function useNexBillStore(
     async (next: NexBillState): Promise<{ ok: boolean; error?: string }> => {
       const token = getAuthToken(scope);
       if (!token) return { ok: false, error: 'Authentication required. Please sign in again.' };
+      if (scope === 'retail' && (!Array.isArray(next.tenants) || next.tenants.length === 0)) {
+        return { ok: false, error: 'Store workspace is still hydrating. Please retry in a moment.' };
+      }
 
       stateRef.current = next;
       setState(next);
@@ -326,6 +329,9 @@ export function useNexBillStore(
       setState((prev) => {
         const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
         stateRef.current = next;
+        if (scope === 'retail' && (!Array.isArray(next.tenants) || next.tenants.length === 0)) {
+          return next;
+        }
         try {
           if (scope === 'retail') {
             ensureBrowserDailyBackup(next, false);
