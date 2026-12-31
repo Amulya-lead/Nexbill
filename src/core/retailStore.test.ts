@@ -1267,6 +1267,57 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(newEmpLogin.session.employeeId).toBe(targetEmp.id);
   });
 
+  it('resets Super Admin password with scrypt encryption via admin-reset-cli while preserving stores and staff', async () => {
+    const { createRequire } = await import('module');
+    const cryptoNode = await import('crypto');
+    const fsNode = await import('fs');
+    const osNode = await import('os');
+    const pathNode = await import('path');
+    const req = createRequire(import.meta.url);
+    const persistence = req('../../server/store-persistence.cjs');
+    const authSession = req('../../server/auth-session.cjs');
+    const { resetPlatformAdminCredentialsFile } = req('../../server/admin-reset-cli.cjs');
+
+    const tmpDir = fsNode.mkdtempSync(pathNode.join(osNode.tmpdir(), 'nexbill-admin-cli-'));
+    const storePath = pathNode.join(tmpDir, 'nexbill-store.json');
+    const secretKey = cryptoNode.randomBytes(32);
+
+    try {
+      const base = createAdminProvisionedWorkspace();
+      const corruptedBeforeReset = {
+        ...persistence.migrateStateSecretsNode(base),
+        platformAdmin: {
+          name: 'Platform Super Admin',
+          email: 'superadmin@nexbill.app',
+          password: 'nbsec$v1$00000000000000000000000000000000$ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+          createdAt: '2026-12-23T00:00:00.000Z',
+        },
+      };
+      persistence.writeStoreScopedAtomic(storePath, corruptedBeforeReset, 'admin');
+
+      const cliRes = resetPlatformAdminCredentialsFile(storePath, {
+        newPassword: '  NewSecureAdmin@2026  ',
+      });
+      expect(cliRes.ok).toBe(true);
+      expect(cliRes.storesCount).toBe(1);
+      expect(cliRes.staffCount).toBe(1);
+
+      const disk = persistence.readStoreSafe(storePath);
+      expect(persistence.isStrongSecretNode(disk.platformAdmin.password)).toBe(true);
+      expect(disk.platformAdmin.password).not.toContain('NewSecureAdmin@2026');
+
+      const loginNew = authSession.authenticateAdminRequest(
+        disk,
+        { email: 'superadmin@nexbill.app', password: 'NewSecureAdmin@2026' },
+        '127.0.0.1',
+        secretKey,
+      );
+      expect(loginNew.ok).toBe(true);
+    } finally {
+      fsNode.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   it('connects any external 2-way interface, fetches orders idempotently via webhook, updates endpoints, and interlinks Warehouse Stock', async () => {
     const { createRequire } = await import('module');
     const req = createRequire(import.meta.url);

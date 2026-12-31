@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "admin:web": "vite --config admin-portal/vite.config.ts",
+    "admin:reset": "node server/admin-reset-cli.cjs",
     "store:api": "node server/store-api.cjs",
     "build": "tsc --noEmit && vite build",
     "admin:build": "tsc --noEmit && vite build --config admin-portal/vite.config.ts",

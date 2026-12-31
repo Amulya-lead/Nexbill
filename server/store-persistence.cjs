@@ -619,7 +619,7 @@ function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = 
           password: keepDiskAdminSecret ? diskAdmin.password : incAdmin.password,
           passwordUpdatedAt: keepDiskAdminSecret
             ? diskAdmin?.passwordUpdatedAt
-            : incAdmin.passwordUpdatedAt || Date.now(),
+            : incAdmin.passwordUpdatedAt ?? diskAdmin?.passwordUpdatedAt,
         }
       : diskAdmin;
 

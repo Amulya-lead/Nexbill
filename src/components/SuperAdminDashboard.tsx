@@ -655,8 +655,15 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                   </div>
 
                   {authError && (
-                    <div className="rounded-xl border border-[#efb9b9] bg-[#fdf2f2] px-3.5 py-2.5 text-xs font-semibold text-[#b91c1c]">
-                      {authError}
+                    <div className="rounded-xl border border-[#efb9b9] bg-[#fdf2f2] px-3.5 py-2.5 text-xs font-semibold text-[#b91c1c] space-y-1.5">
+                      <p>{authError}</p>
+                      <p className="text-[11px] font-normal text-[#7f1d1d]">
+                        Forgot the Admin password? Run{' '}
+                        <code className="rounded bg-white/80 px-1 py-0.5 font-mono-num">
+                          npm run admin:reset
+                        </code>{' '}
+                        in your NexBill folder to set a new scrypt-encrypted password safely.
+                      </p>
                     </div>
                   )}
 
