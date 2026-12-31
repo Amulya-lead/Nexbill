@@ -61,6 +61,7 @@
       "server/supabase-bridge.cjs",
       "server/product-image-service.cjs",
       "server/ai-proof-verifier.cjs",
+      "server/admin-reset-cli.cjs",
       "build/icon.png",
       "build/icon.ico"
     ],

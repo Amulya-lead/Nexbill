@@ -15,6 +15,7 @@
     "server/store-persistence.cjs",
     "server/auth-session.cjs",
     "server/supabase-bridge.cjs",
+    "server/admin-reset-cli.cjs",
     "build/icon.png",
     "build/icon.ico"
   ],
