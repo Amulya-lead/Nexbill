@@ -4,6 +4,7 @@ const fs = require('fs');
 const {
   getSharedStoreFilePath: resolveSharedStorePath,
   readStoreSafe,
+  mergeSafeCloudSnapshot,
   writeStoreScopedAtomic,
   ensureDailyBackup,
   migrateStateSecretsNode,
@@ -117,12 +118,12 @@ function createStandaloneAdminWindow() {
         ]);
         const local = readStoreSync();
         if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
-          const secured = migrateStateSecretsNode(remote.state);
+          const { mergedState, hasAdminUpdates } = mergeSafeCloudSnapshot(local, remote.state);
+          if (hasAdminUpdates) {
+            writeStoreAtomic(mergedState, 'admin');
+          }
           if (!local || !local.tenants?.length) {
-            writeStoreAtomic(secured, 'admin');
-            writeStoreAtomic(secured, 'retail');
-          } else {
-            writeStoreAtomic(secured, 'retail');
+            writeStoreAtomic(mergedState, 'retail');
           }
         }
       }
@@ -347,19 +348,26 @@ app.whenReady().then(() => {
   if (sbCfg) {
     void pullSupabaseSnapshot(sbCfg).then((remote) => {
       const local = readStoreSync();
-      const shouldHydrate =
-        remote?.state &&
-        (!local ||
-          !local.tenants?.length ||
-          (remote.state.products?.length || 0) > (local.products?.length || 0) ||
-          (remote.state.invoices?.length || 0) > (local.invoices?.length || 0) ||
-          (remote.state.employees?.length || 0) > (local.employees?.length || 0) ||
-          (remote.state.auditEvents?.length || 0) > (local.auditEvents?.length || 0) ||
-          (remote.state.riskAlerts?.length || 0) > (local.riskAlerts?.length || 0));
-      if (shouldHydrate) {
-        const secured = migrateStateSecretsNode(remote.state);
-        writeStoreAtomic(secured, 'admin');
-        const merged = writeStoreAtomic(secured, 'retail');
+      if (!remote?.state || !Array.isArray(remote.state.tenants) || !remote.state.tenants.length) {
+        return;
+      }
+      const { mergedState, hasAdminUpdates } = mergeSafeCloudSnapshot(local, remote.state);
+      const shouldMergeRetail =
+        !local ||
+        !local.tenants?.length ||
+        (remote.state.products?.length || 0) > (local.products?.length || 0) ||
+        (remote.state.invoices?.length || 0) > (local.invoices?.length || 0) ||
+        (remote.state.auditEvents?.length || 0) > (local.auditEvents?.length || 0) ||
+        (remote.state.riskAlerts?.length || 0) > (local.riskAlerts?.length || 0);
+
+      let merged = local;
+      if (hasAdminUpdates) {
+        merged = writeStoreAtomic(mergedState, 'admin');
+      }
+      if (shouldMergeRetail) {
+        merged = writeStoreAtomic(mergedState, 'retail');
+      }
+      if (hasAdminUpdates || shouldMergeRetail) {
         const check = authorizeAdminToken(activeAdminToken);
         if (check.ok && adminWindow && !adminWindow.isDestroyed()) {
           adminWindow.webContents.send('nexbill:state-updated', sanitizeStateForScope(merged, 'admin'));

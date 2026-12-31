@@ -170,10 +170,26 @@ function revokeSessionToken(secretKey, tokenStr) {
   return false;
 }
 
-function checkAuthThrottle(bucketKey) {
+function verifySecretWithTrimFallback(plainInput, storedSecret) {
+  if (verifySecretNode(plainInput, storedSecret)) return true;
+  if (typeof plainInput === 'string') {
+    const trimmed = plainInput.trim();
+    if (trimmed && trimmed !== plainInput && verifySecretNode(trimmed, storedSecret)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function checkAuthThrottle(bucketKey, newestCredentialChangeMs = 0) {
   const now = Date.now();
   const entry = failedLoginBuckets.get(bucketKey);
   if (!entry) return { blocked: false };
+  // Automatically clear prior lockout if credentials were updated/reset more recently
+  if (newestCredentialChangeMs > entry.windowStart) {
+    failedLoginBuckets.delete(bucketKey);
+    return { blocked: false };
+  }
   if (entry.lockedUntil && now < entry.lockedUntil) {
     const secs = Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000));
     return {
@@ -228,8 +244,12 @@ function authenticateRetailRequest(diskState, body, clientIp, secretKey) {
       ? String(body?.email || '').trim().toLowerCase()
       : `pos:${String(body?.branchId || '').trim()}`;
 
+  const newestEmpUpdate = (diskState?.employees || []).reduce(
+    (mx, e) => Math.max(mx, Number(e?.credentialsUpdatedAt || 0)),
+    0,
+  );
   const bucketKey = `retail:${mode}:${cleanId || 'anon'}:${clientIp}`;
-  const throttle = checkAuthThrottle(bucketKey);
+  const throttle = checkAuthThrottle(bucketKey, newestEmpUpdate);
   if (throttle.blocked) {
     return { ok: false, status: 429, error: throttle.error };
   }
@@ -255,11 +275,12 @@ function authenticateRetailRequest(diskState, body, clientIp, secretKey) {
     const adminEmail = (diskState?.platformAdmin?.email || 'superadmin@nexbill.app')
       .trim()
       .toLowerCase();
+    const trimmedPass = plainPassword.trim();
     matchedEmp = (diskState.employees || []).find(
       (e) =>
         (e.email?.trim().toLowerCase() === cleanId ||
           (Boolean(e.password) && e.name.trim().toLowerCase() === cleanId)) &&
-        verifySecretNode(plainPassword, e.password),
+        verifySecretWithTrimFallback(plainPassword, e.password),
     );
     if (!matchedEmp && cleanId === adminEmail) {
       return {
@@ -270,12 +291,27 @@ function authenticateRetailRequest(diskState, body, clientIp, secretKey) {
       };
     }
     if (!matchedEmp) {
+      const existingPinOnly = (diskState.employees || []).find(
+        (e) =>
+          (e.email?.trim().toLowerCase() === cleanId || e.name.trim().toLowerCase() === cleanId) &&
+          !e.password,
+      );
+      if (existingPinOnly) {
+        return {
+          ok: false,
+          status: 401,
+          error:
+            'This account only has a Counter Shift PIN set. Set a Portal password in Admin Portal → Grant Access → Edit Access, or sign in on Counter Terminal.',
+        };
+      }
       recordAuthFailure(bucketKey);
       return { ok: false, status: 401, error: 'Invalid username/email or password.' };
     }
     targetBranchId = matchedEmp.branchId;
     if (!isStrongSecretNode(matchedEmp.password)) {
-      matchedEmp = { ...matchedEmp, password: hashSecretNode(plainPassword) };
+      const normalizedSecret =
+        verifySecretNode(plainPassword, matchedEmp.password) ? plainPassword : trimmedPass;
+      matchedEmp = { ...matchedEmp, password: hashSecretNode(normalizedSecret) };
       needsUpgrade = true;
     }
   } else {
@@ -339,16 +375,19 @@ function authenticateAdminRequest(diskState, body, clientIp, secretKey) {
   const email = String(body?.email || '').trim().toLowerCase();
   const plainPassword = typeof body?.password === 'string' ? body.password : '';
   const bucketKey = `admin:${email || 'anon'}:${clientIp}`;
-  const throttle = checkAuthThrottle(bucketKey);
+  const adminRecord = diskState?.platformAdmin?.email
+    ? diskState.platformAdmin
+    : getDefaultAdminRecord();
+  const throttle = checkAuthThrottle(bucketKey, Number(adminRecord?.passwordUpdatedAt || 0));
   if (throttle.blocked) {
     return { ok: false, status: 429, error: throttle.error };
   }
 
-  const admin = diskState?.platformAdmin?.email ? diskState.platformAdmin : getDefaultAdminRecord();
+  const admin = adminRecord;
   if (
     !email ||
     admin.email.trim().toLowerCase() !== email ||
-    !verifySecretNode(plainPassword, admin.password)
+    !verifySecretWithTrimFallback(plainPassword, admin.password)
   ) {
     recordAuthFailure(bucketKey);
     return { ok: false, status: 401, error: 'Invalid Super Admin email or password.' };
@@ -359,9 +398,11 @@ function authenticateAdminRequest(diskState, body, clientIp, secretKey) {
   let nextState = diskState;
   let needsUpgrade = false;
   if (!isStrongSecretNode(admin.password)) {
+    const normalizedSecret =
+      verifySecretNode(plainPassword, admin.password) ? plainPassword : plainPassword.trim();
     const upgradedAdmin = {
       ...admin,
-      password: hashSecretNode(plainPassword),
+      password: hashSecretNode(normalizedSecret),
     };
     nextState = diskState
       ? { ...diskState, platformAdmin: upgradedAdmin }
@@ -405,18 +446,18 @@ function verifyManagerPinRequest(diskState, tenantId, pinInput, clientIp) {
 
 function changeAdminPasswordRequest(diskState, currentPassword, newPassword) {
   const admin = diskState?.platformAdmin?.email ? diskState.platformAdmin : getDefaultAdminRecord();
-  if (!verifySecretNode(String(currentPassword || ''), admin.password)) {
+  if (!verifySecretWithTrimFallback(String(currentPassword || ''), admin.password)) {
     return { ok: false, status: 401, error: 'Current Admin password is incorrect.' };
   }
-  const rawNext = typeof newPassword === 'string' ? newPassword : '';
-  if (rawNext.trim().length < 6) {
+  const cleanNext = typeof newPassword === 'string' ? newPassword.trim() : '';
+  if (cleanNext.length < 6) {
     return { ok: false, status: 400, error: 'New Admin password must be at least 6 characters.' };
   }
   const nextState = {
     ...diskState,
     platformAdmin: {
       ...admin,
-      password: hashSecretNode(rawNext),
+      password: hashSecretNode(cleanNext),
       passwordUpdatedAt: Date.now(),
     },
   };

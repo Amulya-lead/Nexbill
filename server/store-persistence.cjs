@@ -156,6 +156,7 @@ function sanitizeStateForScope(stateObj, scope = 'retail', tenantId = null, sess
             name: stateObj.platformAdmin.name,
             email: stateObj.platformAdmin.email,
             password: '__ENCRYPTED__',
+            passwordUpdatedAt: stateObj.platformAdmin.passwordUpdatedAt,
             createdAt: stateObj.platformAdmin.createdAt,
           }
         : undefined,
@@ -604,13 +605,21 @@ function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = 
 
     const diskAdmin = diskState.platformAdmin;
     const incAdmin = incomingState.platformAdmin;
+    const diskAdminTs = Number(diskAdmin?.passwordUpdatedAt || 0);
+    const incAdminTs = Number(incAdmin?.passwordUpdatedAt || 0);
+    const keepDiskAdminSecret =
+      Boolean(diskAdmin?.password && !isPlaceholderSecret(diskAdmin.password)) &&
+      (!incAdmin?.password ||
+        isPlaceholderSecret(incAdmin.password) ||
+        diskAdminTs > incAdminTs);
+
     const mergedAdmin = incAdmin
       ? {
           ...incAdmin,
-          password:
-            !incAdmin.password || isPlaceholderSecret(incAdmin.password)
-              ? diskAdmin?.password || ''
-              : incAdmin.password,
+          password: keepDiskAdminSecret ? diskAdmin.password : incAdmin.password,
+          passwordUpdatedAt: keepDiskAdminSecret
+            ? diskAdmin?.passwordUpdatedAt
+            : incAdmin.passwordUpdatedAt || Date.now(),
         }
       : diskAdmin;
 
@@ -636,17 +645,40 @@ function mergeScopedState(diskState, incomingState, scope, authorizedTenantId = 
       const cleaned = { ...e };
       delete cleaned.hasPassword;
       delete cleaned.hasShiftPin;
+
+      const prevCredTs = Number(prevE?.credentialsUpdatedAt || 0);
+      const incCredTs = Number(e?.credentialsUpdatedAt || 0);
+
+      // Protect newer password/PIN on disk if a stale client snapshot arrives
+      if (prevE && prevCredTs > incCredTs) {
+        return {
+          ...cleaned,
+          email: prevE.email,
+          role: prevE.role,
+          password: prevE.password,
+          shiftPin: prevE.shiftPin,
+          credentialsUpdatedAt: prevE.credentialsUpdatedAt,
+        };
+      }
+
+      const hasFreshPassword = Boolean(e.password && !isPlaceholderSecret(e.password));
+      const hasFreshPin = Boolean(e.shiftPin && !isPlaceholderSecret(e.shiftPin));
       const password = !e.email
         ? undefined
-        : e.password && !isPlaceholderSecret(e.password)
+        : hasFreshPassword
           ? e.password
           : prevE?.password;
-      const shiftPin =
-        e.shiftPin && !isPlaceholderSecret(e.shiftPin) ? e.shiftPin : prevE?.shiftPin;
+      const shiftPin = hasFreshPin ? e.shiftPin : prevE?.shiftPin;
+      const credentialsUpdatedAt =
+        hasFreshPassword || hasFreshPin
+          ? Math.max(incCredTs, prevCredTs, Date.now())
+          : incCredTs || prevCredTs || undefined;
+
       return {
         ...cleaned,
         password,
         shiftPin,
+        credentialsUpdatedAt,
       };
     });
 
@@ -1226,11 +1258,109 @@ function ingestExternalDarkStoreOrderNode(diskState, channel, payload) {
   };
 }
 
+/**
+ * Merge a cloud snapshot into local disk state WITHOUT ever overwriting newer local
+ * admin/employee passwords, Shift PINs, or newly created accounts with stale cloud data.
+ */
+function mergeSafeCloudSnapshot(localState, remoteState) {
+  if (!remoteState || !Array.isArray(remoteState.tenants)) {
+    return { mergedState: localState, hasAdminUpdates: false };
+  }
+  if (!localState || !Array.isArray(localState.tenants) || localState.tenants.length === 0) {
+    return { mergedState: migrateStateSecretsNode(remoteState), hasAdminUpdates: true };
+  }
+
+  const securedRemote = migrateStateSecretsNode(remoteState);
+  let hasAdminUpdates = false;
+
+  // 1. Platform Admin: preserve whichever has newer passwordUpdatedAt
+  const localAdmin = localState.platformAdmin;
+  const remoteAdmin = securedRemote.platformAdmin;
+  const localAdminTs = Number(localAdmin?.passwordUpdatedAt || 0);
+  const remoteAdminTs = Number(remoteAdmin?.passwordUpdatedAt || 0);
+  let mergedAdmin = localAdmin;
+  if (!localAdmin?.password || isPlaceholderSecret(localAdmin.password)) {
+    if (remoteAdmin?.password && !isPlaceholderSecret(remoteAdmin.password)) {
+      mergedAdmin = remoteAdmin;
+      hasAdminUpdates = true;
+    }
+  } else if (remoteAdmin?.password && !isPlaceholderSecret(remoteAdmin.password) && remoteAdminTs > localAdminTs) {
+    mergedAdmin = remoteAdmin;
+    hasAdminUpdates = true;
+  }
+
+  // 2. Tenants & Branches: merge missing records from remote without losing local changes
+  const localTenantsById = new Map((localState.tenants || []).map((t) => [t.id, t]));
+  const mergedTenants = [...(localState.tenants || [])];
+  for (const rt of securedRemote.tenants || []) {
+    if (rt && rt.id && !localTenantsById.has(rt.id)) {
+      mergedTenants.push(rt);
+      hasAdminUpdates = true;
+    }
+  }
+
+  const localBranchesById = new Map((localState.branches || []).map((b) => [b.id, b]));
+  const mergedBranches = [...(localState.branches || [])];
+  for (const rb of securedRemote.branches || []) {
+    if (rb && rb.id && !localBranchesById.has(rb.id)) {
+      mergedBranches.push(rb);
+      hasAdminUpdates = true;
+    }
+  }
+
+  // 3. Employees: NEVER revert local passwords/PINs unless remote has strictly newer credentialsUpdatedAt
+  const remoteEmpById = new Map((securedRemote.employees || []).map((e) => [e.id, e]));
+  const localEmpIds = new Set();
+  const mergedEmployees = (localState.employees || []).map((le) => {
+    localEmpIds.add(le.id);
+    const re = remoteEmpById.get(le.id);
+    if (!re) return le;
+    const localTs = Number(le.credentialsUpdatedAt || 0);
+    const remoteTs = Number(re.credentialsUpdatedAt || 0);
+    if (remoteTs > localTs) {
+      hasAdminUpdates = true;
+      return re;
+    }
+    return le;
+  });
+  for (const re of securedRemote.employees || []) {
+    if (re && re.id && !localEmpIds.has(re.id)) {
+      mergedEmployees.push(re);
+      hasAdminUpdates = true;
+    }
+  }
+
+  return {
+    mergedState: {
+      ...securedRemote,
+      ...localState,
+      platformAdmin: mergedAdmin,
+      tenants: mergedTenants,
+      branches: mergedBranches,
+      employees: mergedEmployees,
+      products: mergeArrayByKey(localState.products, securedRemote.products, 'id'),
+      suppliers: mergeArrayByKey(localState.suppliers, securedRemote.suppliers, 'id'),
+      purchaseOrders: mergeArrayByKey(localState.purchaseOrders, securedRemote.purchaseOrders, 'id'),
+      invoices: mergeArrayByKey(localState.invoices, securedRemote.invoices, 'id'),
+      returns: mergeArrayByKey(localState.returns, securedRemote.returns, 'id'),
+      refundApplications: mergeArrayByKey(localState.refundApplications, securedRemote.refundApplications, 'id'),
+      damagedReports: mergeArrayByKey(localState.damagedReports, securedRemote.damagedReports, 'id'),
+      riskAlerts: mergeArrayByKey(localState.riskAlerts, securedRemote.riskAlerts, 'id', true),
+      auditEvents: mergeArrayByKey(localState.auditEvents, securedRemote.auditEvents, 'id'),
+      stockLedger: mergeArrayByKey(localState.stockLedger, securedRemote.stockLedger, 'id'),
+      darkStoreChannels: mergeArrayByKey(localState.darkStoreChannels, securedRemote.darkStoreChannels, 'id'),
+      darkStoreOrders: mergeArrayByKey(localState.darkStoreOrders, securedRemote.darkStoreOrders, 'id'),
+    },
+    hasAdminUpdates,
+  };
+}
+
 module.exports = {
   getSharedStoreFilePath,
   getWalFilePath,
   readStoreSafe,
   mergeScopedState,
+  mergeSafeCloudSnapshot,
   writeJsonAtomic,
   writeJsonAtomicAsync,
   appendWalRecordAsync,

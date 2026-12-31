@@ -45,6 +45,7 @@ export interface Employee {
   shiftPin?: string;
   hasPassword?: boolean;
   hasShiftPin?: boolean;
+  credentialsUpdatedAt?: number;
   role: UserRole;
   shiftCode: string;
   maxDiscountPct: number;
@@ -378,6 +379,7 @@ export interface PlatformAdminAccount {
   name: string;
   email: string;
   password: string;
+  passwordUpdatedAt?: number;
   createdAt: string;
 }
 

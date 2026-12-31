@@ -1185,6 +1185,88 @@ describe('NexBill Retail OS Core Engine (Super Admin Provisioning)', () => {
     expect(storeOwnerLogin.session.employeeId).toBe(sharedEmailEmp.employee!.id);
   });
 
+  it('never reverts newer Admin/Store passwords during stale cloud sync, tolerates trailing spaces, and clears lockouts after credential resets', async () => {
+    const { createRequire } = await import('module');
+    const cryptoNode = await import('crypto');
+    const req = createRequire(import.meta.url);
+    const persistence = req('../../server/store-persistence.cjs');
+    const authSession = req('../../server/auth-session.cjs');
+    const secretKey = cryptoNode.randomBytes(32);
+
+    const base = createAdminProvisionedWorkspace();
+    const targetEmp = base.employees[0]!;
+    const oldCloudSnapshot = persistence.migrateStateSecretsNode(base);
+
+    // 1. Admin triggers 5 bad password failures -> throttled for retail user
+    authSession.clearAllAuthFailures();
+    for (let i = 0; i < 5; i += 1) {
+      authSession.authenticateRetailRequest(
+        oldCloudSnapshot,
+        { mode: 'PORTAL', email: targetEmp.email, password: `wrong-${i}` },
+        '10.0.0.99',
+        secretKey,
+      );
+    }
+    const throttled = authSession.authenticateRetailRequest(
+      oldCloudSnapshot,
+      { mode: 'PORTAL', email: targetEmp.email, password: 'still-wrong' },
+      '10.0.0.99',
+      secretKey,
+    );
+    expect(throttled.ok).toBe(false);
+    expect(throttled.status).toBe(429);
+
+    // 2. Admin resets employee password (with trailing space copied) & updates Super Admin password
+    await new Promise((r) => setTimeout(r, 10));
+    const empReset = adminResetEmployeeCredentials(persistence.sanitizeStateForScope(oldCloudSnapshot, 'admin'), {
+      employeeId: targetEmp.id,
+      password: '  FreshStore#2027  ',
+      shiftPin: '5678',
+    });
+    expect(empReset.ok).toBe(true);
+    const afterEmpSave = persistence.migrateStateSecretsNode(
+      persistence.mergeScopedState(oldCloudSnapshot, empReset.state, 'admin'),
+    );
+    const adminPassRes = authSession.changeAdminPasswordRequest(
+      afterEmpSave,
+      'NexAdmin@2026',
+      'FreshAdmin#2027',
+    );
+    expect(adminPassRes.ok).toBe(true);
+    const newerLocalDisk = persistence.migrateStateSecretsNode(
+      persistence.mergeScopedState(afterEmpSave, adminPassRes.nextState, 'admin'),
+    );
+
+    // 3. Stale cloud snapshot merges safely WITHOUT clobbering newer Admin or Employee passwords
+    const safeMerged = persistence.mergeSafeCloudSnapshot(newerLocalDisk, oldCloudSnapshot);
+    const afterCloud = safeMerged.mergedState;
+
+    const newAdminLogin = authSession.authenticateAdminRequest(
+      afterCloud,
+      { email: 'superadmin@nexbill.app', password: 'FreshAdmin#2027 ' },
+      '10.0.0.99',
+      secretKey,
+    );
+    expect(newAdminLogin.ok).toBe(true);
+    const oldAdminLogin = authSession.authenticateAdminRequest(
+      afterCloud,
+      { email: 'superadmin@nexbill.app', password: 'NexAdmin@2026' },
+      '10.0.0.99',
+      secretKey,
+    );
+    expect(oldAdminLogin.ok).toBe(false);
+
+    // Prior 429 throttle clears automatically because credentialsUpdatedAt > windowStart!
+    const newEmpLogin = authSession.authenticateRetailRequest(
+      afterCloud,
+      { mode: 'PORTAL', email: targetEmp.email, password: 'FreshStore#2027 ' },
+      '10.0.0.99',
+      secretKey,
+    );
+    expect(newEmpLogin.ok).toBe(true);
+    expect(newEmpLogin.session.employeeId).toBe(targetEmp.id);
+  });
+
   it('connects any external 2-way interface, fetches orders idempotently via webhook, updates endpoints, and interlinks Warehouse Stock', async () => {
     const { createRequire } = await import('module');
     const req = createRequire(import.meta.url);

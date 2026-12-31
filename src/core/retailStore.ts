@@ -113,6 +113,7 @@ export function updatePlatformAdminPassword(
       platformAdmin: {
         ...current,
         password: hashSecret(newPassword.trim()),
+        passwordUpdatedAt: Date.now(),
       },
     },
   };
@@ -328,9 +329,10 @@ export function adminIssueCredentials(
   if (!input.name.trim()) {
     return { ok: false, error: 'Staff member name is required.', state };
   }
+  const cleanPass = input.password?.trim() || '';
   const cleanEmail = input.email?.trim().toLowerCase() || '';
   if (cleanEmail) {
-    if (!cleanEmail.includes('@') || (input.password?.trim().length ?? 0) < 6) {
+    if (!cleanEmail.includes('@') || cleanPass.length < 6) {
       return {
         ok: false,
         error: 'Portal accounts require a valid email and a password of at least 6 characters.',
@@ -341,21 +343,24 @@ export function adminIssueCredentials(
       return { ok: false, error: 'This work email is already issued to an account.', state };
     }
   }
-  if (input.shiftPin.trim().length < 4) {
+  const cleanPin = input.shiftPin.trim();
+  if (cleanPin.length < 4) {
     return { ok: false, error: 'Counter Shift PIN must be at least 4 digits.', state };
   }
 
   const ts = nowIso();
+  const updatedTs = Date.now();
   const emp: Employee = {
-    id: `emp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+    id: `emp_${updatedTs.toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
     tenantId: input.tenantId,
     branchId: input.branchId,
     name: input.name.trim(),
     email: cleanEmail || undefined,
-    password: cleanEmail && input.password ? hashSecret(input.password) : undefined,
-    shiftPin: hashSecret(input.shiftPin.trim()),
-    hasPassword: Boolean(cleanEmail && input.password),
+    password: cleanEmail && cleanPass ? hashSecret(cleanPass) : undefined,
+    shiftPin: hashSecret(cleanPin),
+    hasPassword: Boolean(cleanEmail && cleanPass),
     hasShiftPin: true,
+    credentialsUpdatedAt: updatedTs,
     role: input.role,
     shiftCode: `SHF-${branch.code}-${String(state.employees.length + 1).padStart(2, '0')}`,
     maxDiscountPct: Math.min(35, Math.max(0, Math.trunc(input.maxDiscountPct))),
@@ -391,12 +396,15 @@ export function authenticatePortalLogin(
 
   if (input.mode === 'PORTAL') {
     const cleanId = (input.email ?? '').trim().toLowerCase();
+    const rawPass = input.password ?? '';
+    const trimmedPass = rawPass.trim();
     const emp = state.employees.find(
       (e) =>
         Boolean(cleanId) &&
         (e.email?.trim().toLowerCase() === cleanId ||
           (Boolean(e.password) && e.name.trim().toLowerCase() === cleanId)) &&
-        verifySecret(input.password ?? '', e.password),
+        (verifySecret(rawPass, e.password) ||
+          (trimmedPass !== rawPass && verifySecret(trimmedPass, e.password))),
     );
     if (!emp) {
       return { ok: false, error: 'Invalid username/email or password.', state };
@@ -2048,8 +2056,9 @@ export function adminResetEmployeeCredentials(
 
   const nextEmail =
     input.email !== undefined ? input.email.trim().toLowerCase() : existing.email;
-  const hasNewPassword = Boolean(input.password && input.password.trim().length > 0);
-  const nextPassword = hasNewPassword ? input.password : existing.password;
+  const trimmedNewPassword = input.password?.trim() || '';
+  const hasNewPassword = trimmedNewPassword.length > 0;
+  const nextPassword = hasNewPassword ? trimmedNewPassword : existing.password;
   const hasExistingEncryptedPassword = Boolean(existing.hasPassword);
   const hasNewShiftPin = Boolean(input.shiftPin && input.shiftPin.trim().length > 0);
   const nextShiftPin = hasNewShiftPin ? input.shiftPin!.trim() : existing.shiftPin;
@@ -2114,6 +2123,7 @@ export function adminResetEmployeeCredentials(
       : existing.shiftPin || (hasExistingEncryptedPin ? '__ENCRYPTED__' : undefined),
     hasPassword: hasFinalPassword,
     hasShiftPin: Boolean(hasNewShiftPin || existing.shiftPin || hasExistingEncryptedPin),
+    credentialsUpdatedAt: Date.now(),
     role: nextRole,
     offlinePinAuthorized: nextRole === 'MANAGER' || nextRole === 'OWNER',
   };

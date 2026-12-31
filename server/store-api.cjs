@@ -6,6 +6,7 @@ const {
   getSharedStoreFilePath,
   readStoreSafe,
   mergeScopedState,
+  mergeSafeCloudSnapshot,
   writeJsonAtomicAsync,
   writeStoreScopedAtomic,
   appendChannelSyncLogNode,
@@ -169,12 +170,13 @@ function createStoreApiApp(options = {}) {
       try {
         if (fs.existsSync(fp)) {
           const stat = fs.statSync(fp);
-          const sig = `${Math.trunc(stat.mtimeMs)}:${stat.size}`;
+          const sig = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
           if (sig !== lastDiskSignature || !hotCache.state) {
             lastDiskSignature = sig;
             version = Math.max(version + 1, now);
             const diskState = readStoreSafe(fp);
             rebuildHotCache(diskState, 'all');
+            clearAllAuthFailures();
           }
         } else if (!hotCache.state) {
           rebuildHotCache(null, 'all');
@@ -199,7 +201,7 @@ function createStoreApiApp(options = {}) {
   let checkpointTimer = null;
   let pendingWalFlushes = 0;
 
-  async function flushDiskCheckpointNow() {
+  async function flushDiskCheckpointNow({ inWriteQueue = false } = {}) {
     if (checkpointTimer) {
       clearTimeout(checkpointTimer);
       checkpointTimer = null;
@@ -209,27 +211,20 @@ function createStoreApiApp(options = {}) {
       if (!checkpointDirty) return;
     }
     if (!checkpointDirty || !hotCache.state) return;
+    const fp = resolveStoreFilePath();
+    let lastSavedVersion = null;
     checkpointPromise = (async () => {
       try {
         while (checkpointDirty && hotCache.state) {
           const savedVersion = version;
           checkpointDirty = false;
-          const fp = resolveStoreFilePath();
           const snapshot = hotCache.state;
           await writeJsonAtomicAsync(fp, snapshot, true);
-
-          // Truncate WAL only inside writeQueue when no newer mutation arrived after snapshot capture
-          if (!checkpointDirty && version === savedVersion) {
-            await enqueueWrite(async () => {
-              if (!checkpointDirty && version === savedVersion) {
-                await clearWalFileAsync(fp);
-              }
-            });
-          }
+          lastSavedVersion = savedVersion;
 
           try {
             const stat = await fs.promises.stat(fp);
-            lastDiskSignature = `${Math.trunc(stat.mtimeMs)}:${stat.size}`;
+            lastDiskSignature = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
             lastDiskCheckAt = Date.now();
           } catch {
             // ignore stat race
@@ -248,6 +243,18 @@ function createStoreApiApp(options = {}) {
       }
     })();
     await checkpointPromise;
+
+    if (lastSavedVersion !== null && !checkpointDirty && version === lastSavedVersion) {
+      if (inWriteQueue) {
+        await clearWalFileAsync(fp);
+      } else {
+        await enqueueWrite(async () => {
+          if (!checkpointDirty && version === lastSavedVersion) {
+            await clearWalFileAsync(fp);
+          }
+        });
+      }
+    }
   }
 
   function scheduleDiskCheckpoint() {
@@ -348,13 +355,21 @@ function createStoreApiApp(options = {}) {
     const sbCfg = getSupabaseEnvConfig(projectRoot);
     if (!sbCfg) return;
     const remote = await pullSupabaseSnapshot(sbCfg);
-    if (remote?.state && hasRichCloudUpdates(localState, remote.state)) {
-      const securedRemote = migrateStateSecretsNode(remote.state);
-      writeStoreScopedAtomic(fp, securedRemote, 'admin');
-      const finalSaved = writeStoreScopedAtomic(fp, securedRemote, 'retail');
-      version = Math.max(version + 1, Date.now());
-      rebuildHotCache(finalSaved, 'all');
-      console.log('[store-api] Hydrated local store from Supabase snapshot (secrets encrypted)');
+    if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
+      const { mergedState, hasAdminUpdates } = mergeSafeCloudSnapshot(localState, remote.state);
+      const richRetail = hasRichCloudUpdates(localState, remote.state);
+      let finalSaved = localState;
+      if (hasAdminUpdates) {
+        finalSaved = writeStoreScopedAtomic(fp, mergedState, 'admin');
+      }
+      if (richRetail) {
+        finalSaved = writeStoreScopedAtomic(fp, mergedState, 'retail');
+      }
+      if (hasAdminUpdates || richRetail) {
+        version = Math.max(version + 1, Date.now());
+        rebuildHotCache(finalSaved, 'all');
+        console.log('[store-api] Safely merged Supabase snapshot without overwriting newer local secrets');
+      }
     } else if (localState && localState.tenants.length > 0 && !remote) {
       scheduleSupabasePush(sbCfg, migrateStateSecretsNode(localState));
       console.log('[store-api] Pushed local store baseline to Supabase');
@@ -550,10 +565,15 @@ function createStoreApiApp(options = {}) {
         if (sbCfg) {
           void pullSupabaseSnapshot(sbCfg)
             .then(async (remote) => {
-              if (remote?.state && hasRichCloudUpdates(getHotState(), remote.state)) {
-                await enqueueWrite(() =>
-                  commitAuthoritativeWrite(migrateStateSecretsNode(remote.state), 'admin'),
-                );
+              const cur = getHotState();
+              if (remote?.state) {
+                const { mergedState, hasAdminUpdates } = mergeSafeCloudSnapshot(cur, remote.state);
+                if (hasAdminUpdates) {
+                  await enqueueWrite(async () => {
+                    await commitAuthoritativeWrite(mergedState, 'admin');
+                    await flushDiskCheckpointNow({ inWriteQueue: true });
+                  });
+                }
               }
             })
             .catch(() => {});
@@ -578,6 +598,7 @@ function createStoreApiApp(options = {}) {
                 authRes.upgradedState,
                 'admin',
               );
+              await flushDiskCheckpointNow({ inWriteQueue: true });
               const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;
               if (sbCfg) scheduleSupabasePush(sbCfg, saved);
             }
@@ -612,6 +633,7 @@ function createStoreApiApp(options = {}) {
             }
             if (authRes.upgradedState) {
               const saved = await commitAuthoritativeWrite(authRes.upgradedState, 'admin');
+              await flushDiskCheckpointNow({ inWriteQueue: true });
               const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;
               if (sbCfg) scheduleSupabasePush(sbCfg, saved);
             }
@@ -702,6 +724,7 @@ function createStoreApiApp(options = {}) {
               return;
             }
             const saved = await commitAuthoritativeWrite(result.nextState, 'admin');
+            await flushDiskCheckpointNow({ inWriteQueue: true });
             clearAllAuthFailures();
             const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;
             if (sbCfg) scheduleSupabasePush(sbCfg, saved);
@@ -1139,10 +1162,14 @@ function createStoreApiApp(options = {}) {
             ]);
             if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
               await enqueueWrite(async () => {
-                const securedRemote = migrateStateSecretsNode(remote.state);
-                await commitAuthoritativeWrite(securedRemote, 'admin');
-                if (hasRichCloudUpdates(localState, securedRemote)) {
-                  await commitAuthoritativeWrite(securedRemote, 'retail');
+                const freshLocal = getHotState(true);
+                const { mergedState, hasAdminUpdates } = mergeSafeCloudSnapshot(freshLocal, remote.state);
+                if (hasAdminUpdates) {
+                  await commitAuthoritativeWrite(mergedState, 'admin');
+                  await flushDiskCheckpointNow({ inWriteQueue: true });
+                }
+                if (hasRichCloudUpdates(freshLocal, remote.state)) {
+                  await commitAuthoritativeWrite(mergedState, 'retail');
                 }
               });
             }
@@ -1184,6 +1211,7 @@ function createStoreApiApp(options = {}) {
             }
             const saved = await commitAuthoritativeWrite(nextState, scope, authorizedTenantId);
             if (scope === 'admin') {
+              await flushDiskCheckpointNow({ inWriteQueue: true });
               clearAllAuthFailures();
             }
             const sbCfg = enableCloudSync ? getSupabaseEnvConfig(projectRoot) : null;

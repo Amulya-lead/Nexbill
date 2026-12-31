@@ -332,18 +332,24 @@ export function useNexBillStore(
             writeTenantOfflineCache(next);
           }
           if (hasHardenedDesktopBridge() && window.nexbillDesktop) {
-            void window.nexbillDesktop.saveState(next, scope, token).then((res) => {
-              if (res?.ok && isValidState(res.state)) {
-                const synced = mergeIncomingState(stateRef.current, res.state);
-                if (JSON.stringify(synced) !== JSON.stringify(stateRef.current)) {
-                  stateRef.current = synced;
-                  setState(synced);
-                  if (scope === 'retail') writeTenantOfflineCache(synced);
+            pendingMutationsRef.current += 1;
+            void window.nexbillDesktop
+              .saveState(next, scope, token)
+              .then((res) => {
+                if (res?.ok && isValidState(res.state)) {
+                  const synced = mergeIncomingState(stateRef.current, res.state);
+                  if (JSON.stringify(synced) !== JSON.stringify(stateRef.current)) {
+                    stateRef.current = synced;
+                    setState(synced);
+                    if (scope === 'retail') writeTenantOfflineCache(synced);
+                  }
+                } else if (res && res.ok === false && res.error?.toLowerCase().includes('sign in')) {
+                  handleUnauthorized();
                 }
-              } else if (res && res.ok === false && res.error?.toLowerCase().includes('sign in')) {
-                handleUnauthorized();
-              }
-            });
+              })
+              .finally(() => {
+                pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+              });
           } else {
             void pushToStoreApi(next);
           }

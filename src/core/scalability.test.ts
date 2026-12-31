@@ -524,4 +524,113 @@ describe('NexBill Cloud Resilience, Crash Recovery & High-Concurrency Scalabilit
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('flushes updated Admin & Staff credentials synchronously and blocks stale cloud GET /api/state?sync=1 overwrites', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexbill-cred-sync-test-'));
+    const storePath = path.join(tmpDir, 'nexbill-store.json');
+    const prevEnvUrl = process.env.SUPABASE_URL;
+    const prevEnvKey = process.env.SUPABASE_ANON_KEY;
+    process.env.SUPABASE_URL = 'https://cred-test.supabase.co';
+    process.env.SUPABASE_ANON_KEY = 'cred-test-key';
+
+    let seed = createEmptyNexBillState();
+    const s1 = adminProvisionStore(seed, {
+      businessName: 'SyncGuard Mart',
+      legalName: 'SyncGuard Retail Pvt Ltd',
+      gstin: '29SYNC1234K1Z5',
+      city: 'Bengaluru',
+      plan: 'MULTI_BRANCH_SAAS',
+      managerApprovalPin: '9999',
+      branchName: 'Jayanagar',
+      branchCode: 'JYN1',
+      branchAddress: '4th Block',
+      activeCounters: 2,
+    });
+    seed = switchTenant(s1.state, s1.tenant!.id);
+    const emp = adminIssueCredentials(seed, {
+      tenantId: s1.tenant!.id,
+      branchId: s1.branch!.id,
+      name: 'Manager Guard',
+      role: 'OWNER',
+      email: 'mgr@syncguard.test',
+      password: 'OldPassword123',
+      shiftPin: '1234',
+      maxDiscountPct: 25,
+      openingFloatPaise: 0,
+    });
+    seed = emp.state;
+    const staleCloudSnapshot = persistence.migrateStateSecretsNode(seed);
+    persistence.writeStoreScopedAtomic(storePath, staleCloudSnapshot, 'admin');
+
+    const { server } = createStoreApiApp({
+      storeFilePath: storePath,
+      enableCloudSync: true,
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const urlStr = typeof input === 'string' ? input : input.toString();
+      if (urlStr.includes('/rest/v1/nexbill_store_sync?scope_key=')) {
+        // Cloud always returns an older stale snapshot containing OldPassword123 & NexAdmin@2026
+        return new Response(
+          JSON.stringify([{ state_json: staleCloudSnapshot, version: 1000 }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+
+    try {
+      // 1. Admin logs in and changes Admin password
+      const adminLogin = await dispatchLocalRequest(server, {
+        method: 'POST',
+        url: '/api/auth/admin/login',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'superadmin@nexbill.app', password: 'NexAdmin@2026' }),
+      });
+      expect(adminLogin.status).toBe(200);
+      const adminToken = adminLogin.json<{ token: string }>().token;
+
+      const changePass = await dispatchLocalRequest(server, {
+        method: 'POST',
+        url: '/api/auth/admin/change-password',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          currentPassword: 'NexAdmin@2026',
+          newPassword: 'BrandNewAdmin@2027',
+        }),
+      });
+      expect(changePass.status).toBe(200);
+      const newAdminToken = changePass.json<{ token: string }>().token;
+
+      // 2. Focus refresh triggers GET /api/state?sync=1 pulling stale Supabase snapshot
+      const syncPull = await dispatchLocalRequest(server, {
+        method: 'GET',
+        url: '/api/state?sync=1',
+        headers: { Authorization: `Bearer ${newAdminToken}` },
+      });
+      expect(syncPull.status).toBe(200);
+
+      // 3. New Admin password MUST still work immediately on disk and over HTTP!
+      const verifyNewLogin = await dispatchLocalRequest(server, {
+        method: 'POST',
+        url: '/api/auth/admin/login',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'superadmin@nexbill.app', password: 'BrandNewAdmin@2027' }),
+      });
+      expect(verifyNewLogin.status).toBe(200);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (prevEnvUrl === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = prevEnvUrl;
+      if (prevEnvKey === undefined) delete process.env.SUPABASE_ANON_KEY;
+      else process.env.SUPABASE_ANON_KEY = prevEnvKey;
+      supabaseBridge.resetCloudCircuitBreaker();
+      server.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

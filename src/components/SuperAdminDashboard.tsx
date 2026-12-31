@@ -188,6 +188,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
   const [resetRole, setResetRole] = useState<UserRole>('CASHIER');
   const [inlineResetError, setInlineResetError] = useState<string | null>(null);
   const [isSavingReset, setIsSavingReset] = useState(false);
+  const [isSavingAdminAction, setIsSavingAdminAction] = useState(false);
 
   // Admin Security State
   const [currentAdminPass, setCurrentAdminPass] = useState('');
@@ -232,8 +233,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
   };
 
-  const handleProvisionStore = (e: React.FormEvent) => {
+  const handleProvisionStore = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanOwnerPass = ownerPassword.trim();
+    const cleanOwnerPin = ownerPin.trim();
     const res = adminProvisionStore(state, {
       businessName: bizName,
       legalName,
@@ -254,6 +257,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
     let nextState = res.state;
     let issuedOwnerMsg = '';
+    let ownerFailedMsg: string | null = null;
 
     if (includeInitialOwner && ownerName.trim()) {
       const credRes = adminIssueCredentials(nextState, {
@@ -262,60 +266,75 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
         name: ownerName,
         role: 'OWNER',
         email: ownerEmail,
-        password: ownerPassword,
-        shiftPin: ownerPin,
+        password: cleanOwnerPass,
+        shiftPin: cleanOwnerPin,
         maxDiscountPct: 35,
         openingFloatPaise: 0,
       });
       if (!credRes.ok) {
-        onUpdateState(nextState);
-        setCredStoreId(res.tenant.id);
-        setCredBranchId(res.branch.id);
-        setBranchStoreId(res.tenant.id);
+        ownerFailedMsg = credRes.error ?? 'Could not issue owner access.';
+      } else {
+        nextState = credRes.state;
+        issuedOwnerMsg = ` and issued Owner access for ${ownerName.trim()}`;
+      }
+    }
+
+    setIsSavingAdminAction(true);
+    try {
+      const saved = await persistAdminState(nextState);
+      if (!saved.ok) {
+        setNotice({ type: 'err', text: saved.error ?? 'Failed to persist store to server.' });
+        return;
+      }
+
+      setCredStoreId(res.tenant.id);
+      setCredBranchId(res.branch.id);
+      setBranchStoreId(res.tenant.id);
+
+      if (ownerFailedMsg) {
         setNotice({
           type: 'err',
-          text: `Store "${res.tenant.name}" was created, but owner access failed: ${credRes.error}`,
+          text: `Store "${res.tenant.name}" was created, but owner access failed: ${ownerFailedMsg}`,
         });
         setAdminTab('credentials');
         return;
       }
-      nextState = credRes.state;
-      setLastIssuedCard({
-        store: res.tenant.name,
-        branch: `${res.branch.code} · ${res.branch.name}`,
-        name: credRes.employee?.name ?? ownerName,
-        role: 'OWNER',
-        email: ownerEmail.trim() || undefined,
-        password: ownerEmail.trim() ? ownerPassword : undefined,
-        pin: ownerPin.trim(),
-      });
-      issuedOwnerMsg = ` and issued Owner access for ${ownerName.trim()}`;
-    }
 
-    onUpdateState(nextState);
-    setNotice({
-      type: 'ok',
-      text: `Created store "${res.tenant.name}" (${res.branch.code})${issuedOwnerMsg}.`,
-    });
-    setCredStoreId(res.tenant.id);
-    setCredBranchId(res.branch.id);
-    setBranchStoreId(res.tenant.id);
-    setBizName('');
-    setLegalName('');
-    setGstin('');
-    setCity('');
-    setManagerApprovalPin('');
-    setFirstBranchName('');
-    setFirstBranchCode('');
-    setFirstBranchAddress('');
-    setOwnerName('');
-    setOwnerEmail('');
-    setOwnerPassword('');
-    setOwnerPin('');
-    setAdminTab('credentials');
+      if (includeInitialOwner && ownerName.trim()) {
+        setLastIssuedCard({
+          store: res.tenant.name,
+          branch: `${res.branch.code} · ${res.branch.name}`,
+          name: ownerName.trim(),
+          role: 'OWNER',
+          email: ownerEmail.trim() || undefined,
+          password: ownerEmail.trim() ? cleanOwnerPass : undefined,
+          pin: cleanOwnerPin,
+        });
+      }
+
+      setNotice({
+        type: 'ok',
+        text: `Saved store "${res.tenant.name}" (${res.branch.code})${issuedOwnerMsg}.`,
+      });
+      setBizName('');
+      setLegalName('');
+      setGstin('');
+      setCity('');
+      setManagerApprovalPin('');
+      setFirstBranchName('');
+      setFirstBranchCode('');
+      setFirstBranchAddress('');
+      setOwnerName('');
+      setOwnerEmail('');
+      setOwnerPassword('');
+      setOwnerPin('');
+      setAdminTab('credentials');
+    } finally {
+      setIsSavingAdminAction(false);
+    }
   };
 
-  const handleAddBranch = (e: React.FormEvent) => {
+  const handleAddBranch = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetTenantId = state.tenants.some((t) => t.id === branchStoreId)
       ? branchStoreId
@@ -331,11 +350,20 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       setNotice({ type: 'err', text: res.error ?? 'Could not add branch.' });
       return;
     }
-    onUpdateState(res.state);
-    setNotice({ type: 'ok', text: `Added branch "${res.branch?.name}" (${res.branch?.code}).` });
-    setBrName('');
-    setBrCode('');
-    setBrAddress('');
+    setIsSavingAdminAction(true);
+    try {
+      const saved = await persistAdminState(res.state);
+      if (!saved.ok) {
+        setNotice({ type: 'err', text: saved.error ?? 'Failed to save new branch.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: `Saved branch "${res.branch?.name}" (${res.branch?.code}).` });
+      setBrName('');
+      setBrCode('');
+      setBrAddress('');
+    } finally {
+      setIsSavingAdminAction(false);
+    }
   };
 
   const activeCredStoreId = state.tenants.some((t) => t.id === credStoreId)
@@ -346,8 +374,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     ? credBranchId
     : branchesForCredStore[0]?.id ?? '';
 
-  const handleIssueCredential = (e: React.FormEvent) => {
+  const handleIssueCredential = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanStaffPass = staffPassword.trim();
+    const cleanStaffPin = staffPin.trim();
     const targetStore = state.tenants.find((t) => t.id === activeCredStoreId);
     const targetBranch = state.branches.find((b) => b.id === activeCredBranchId);
     const res = adminIssueCredentials(state, {
@@ -356,8 +386,8 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       name: staffName,
       role: staffRole,
       email: staffEmail,
-      password: staffPassword,
-      shiftPin: staffPin,
+      password: cleanStaffPass,
+      shiftPin: cleanStaffPin,
       maxDiscountPct: staffMaxDiscount,
       openingFloatPaise: Math.round(Number(staffFloatRupees || 0) * 100),
     });
@@ -365,26 +395,35 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
       setNotice({ type: 'err', text: res.error ?? 'Could not issue credentials.' });
       return;
     }
-    onUpdateState(res.state);
-    setLastIssuedCard({
-      store: targetStore?.name ?? '',
-      branch: targetBranch ? `${targetBranch.code} · ${targetBranch.name}` : '',
-      name: res.employee?.name ?? staffName,
-      role: staffRole,
-      email: staffEmail.trim() || undefined,
-      password: staffEmail.trim() ? staffPassword : undefined,
-      pin: staffPin.trim(),
-    });
-    setCopiedSlip(false);
-    setNotice({
-      type: 'ok',
-      text: `Granted ${res.employee?.role} access to ${res.employee?.name}.`,
-    });
-    setStaffName('');
-    setStaffEmail('');
-    setStaffPassword('');
-    setStaffPin('');
-    setStaffFloatRupees('');
+    setIsSavingAdminAction(true);
+    try {
+      const saved = await persistAdminState(res.state);
+      if (!saved.ok) {
+        setNotice({ type: 'err', text: saved.error ?? 'Failed to persist issued credentials.' });
+        return;
+      }
+      setLastIssuedCard({
+        store: targetStore?.name ?? '',
+        branch: targetBranch ? `${targetBranch.code} · ${targetBranch.name}` : '',
+        name: res.employee?.name ?? staffName,
+        role: staffRole,
+        email: staffEmail.trim() || undefined,
+        password: staffEmail.trim() ? cleanStaffPass : undefined,
+        pin: cleanStaffPin,
+      });
+      setCopiedSlip(false);
+      setNotice({
+        type: 'ok',
+        text: `Saved & encrypted ${res.employee?.role} access for ${res.employee?.name}. Ready to sign in immediately.`,
+      });
+      setStaffName('');
+      setStaffEmail('');
+      setStaffPassword('');
+      setStaffPin('');
+      setStaffFloatRupees('');
+    } finally {
+      setIsSavingAdminAction(false);
+    }
   };
 
   const handleCopyAccessSlip = async () => {
@@ -451,21 +490,30 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
     }
   };
 
-  const handleRevoke = (employeeId: string, name: string) => {
+  const handleRevoke = async (employeeId: string, name: string) => {
     const res = adminRevokeEmployee(state, employeeId);
     if (!res.ok) {
       setNotice({ type: 'err', text: res.error ?? 'Could not revoke access.' });
       return;
     }
-    onUpdateState(res.state);
-    setNotice({ type: 'ok', text: `Revoked access for ${name}.` });
+    setIsSavingAdminAction(true);
+    try {
+      const saved = await persistAdminState(res.state);
+      if (!saved.ok) {
+        setNotice({ type: 'err', text: saved.error ?? 'Failed to revoke account on server.' });
+        return;
+      }
+      setNotice({ type: 'ok', text: `Revoked access for ${name}.` });
+    } finally {
+      setIsSavingAdminAction(false);
+    }
   };
 
   const handleChangeAdminPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsUpdatingAdminPass(true);
     try {
-      const res = await changeAdminPasswordServerOrDesktop(currentAdminPass, newAdminPass);
+      const res = await changeAdminPasswordServerOrDesktop(currentAdminPass, newAdminPass.trim());
       if (!res.ok) {
         setNotice({ type: 'err', text: res.error ?? 'Could not update password.' });
         return;
@@ -937,7 +985,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             {adminTab === 'stores' && (
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 animate-card-enter">
                 <form
-                  onSubmit={handleProvisionStore}
+                  onSubmit={(e) => void handleProvisionStore(e)}
                   className="nex-panel p-6 lg:col-span-7 space-y-5"
                 >
                   <div className="flex items-center gap-2 border-b border-[#0D1520]/8 pb-3">
@@ -1187,16 +1235,19 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
                   <button
                     type="submit"
-                    className="btn-terracotta w-full rounded-md py-2.5 text-xs font-semibold cursor-pointer"
+                    disabled={isSavingAdminAction}
+                    className="btn-terracotta w-full rounded-md py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
                   >
-                    {includeInitialOwner
-                      ? 'Create Store, Branch & Issue Owner Access'
-                      : 'Create Store & Branch'}
+                    {isSavingAdminAction
+                      ? 'Saving & Encrypting Store...'
+                      : includeInitialOwner
+                        ? 'Create Store, Branch & Issue Owner Access'
+                        : 'Create Store & Branch'}
                   </button>
                 </form>
 
                 <form
-                  onSubmit={handleAddBranch}
+                  onSubmit={(e) => void handleAddBranch(e)}
                   className="nex-panel p-6 lg:col-span-5 space-y-4 h-fit"
                 >
                   <div className="flex items-center gap-2 border-b border-[#0D1520]/8 pb-3">
@@ -1279,10 +1330,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
                   <button
                     type="submit"
-                    disabled={state.tenants.length === 0}
+                    disabled={state.tenants.length === 0 || isSavingAdminAction}
                     className="w-full rounded-md border border-[#C2440F] bg-[#FFF4EC] py-2.5 text-xs font-semibold text-[#C2440F] hover:bg-[#C2440F] hover:text-white transition-colors disabled:opacity-40 cursor-pointer"
                   >
-                    Add Store Branch
+                    {isSavingAdminAction ? 'Saving Branch...' : 'Add Store Branch'}
                   </button>
                 </form>
               </div>
@@ -1291,7 +1342,7 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
             {adminTab === 'credentials' && (
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 animate-card-enter">
                 <form
-                  onSubmit={handleIssueCredential}
+                  onSubmit={(e) => void handleIssueCredential(e)}
                   className="nex-panel p-6 lg:col-span-6 space-y-4 h-fit"
                 >
                   <div className="flex items-center gap-2 border-b border-[#0D1520]/8 pb-3">
@@ -1428,11 +1479,11 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
 
                   <button
                     type="submit"
-                    disabled={state.tenants.length === 0}
+                    disabled={state.tenants.length === 0 || isSavingAdminAction}
                     className="btn-terracotta w-full rounded-md py-2.5 text-xs font-semibold disabled:opacity-40 cursor-pointer"
                   >
                     <KeyRound className="inline h-3.5 w-3.5 mr-1.5" />
-                    Issue Login Access
+                    {isSavingAdminAction ? 'Saving & Encrypting Access...' : 'Issue Login Access'}
                   </button>
                 </form>
 
@@ -1533,9 +1584,10 @@ export const SuperAdminDashboard: React.FC<SuperAdminDashboardProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleRevoke(emp.id, emp.name)}
+                                  disabled={isSavingAdminAction}
+                                  onClick={() => void handleRevoke(emp.id, emp.name)}
                                   title="Revoke access"
-                                  className="text-[#7C8796] hover:text-[#b91c1c] cursor-pointer"
+                                  className="text-[#7C8796] hover:text-[#b91c1c] cursor-pointer disabled:opacity-40"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </button>

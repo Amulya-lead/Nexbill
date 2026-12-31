@@ -4,6 +4,7 @@ const path = require('path');
 const {
   getSharedStoreFilePath: resolveSharedStorePath,
   readStoreSafe,
+  mergeSafeCloudSnapshot,
   writeStoreScopedAtomic,
   ensureDailyBackup,
   migrateStateSecretsNode,
@@ -95,8 +96,10 @@ function createRetailMainWindow() {
         ]);
         const local = readStoreSync();
         if (remote?.state && Array.isArray(remote.state.tenants) && remote.state.tenants.length > 0) {
-          const secured = migrateStateSecretsNode(remote.state);
-          writeStoreAtomic(secured, 'admin');
+          const { mergedState, hasAdminUpdates } = mergeSafeCloudSnapshot(local, remote.state);
+          if (hasAdminUpdates) {
+            writeStoreAtomic(mergedState, 'admin');
+          }
           if (
             !local ||
             !local.tenants?.length ||
@@ -105,7 +108,7 @@ function createRetailMainWindow() {
                 (remote.state.invoices?.length || 0) > (local.invoices?.length || 0) ||
                 (remote.state.stockLedger?.length || 0) > (local.stockLedger?.length || 0)))
           ) {
-            writeStoreAtomic(secured, 'retail');
+            writeStoreAtomic(mergedState, 'retail');
           }
         }
       }
